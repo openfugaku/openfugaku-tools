@@ -6,10 +6,6 @@
   "inputs": [
     {
       "id": "row-4",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-0-0",
@@ -25,10 +21,6 @@
     },
     {
       "id": "row-5",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-0-1",
@@ -44,10 +36,6 @@
     },
     {
       "id": "row-6",
-      "target": {
-        "kind": "control",
-        "control_id": "flash_pop_up_lever"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-8-4",
@@ -60,10 +48,6 @@
     },
     {
       "id": "row-8",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -79,10 +63,6 @@
     },
     {
       "id": "row-11",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -98,10 +78,6 @@
     },
     {
       "id": "row-14",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -117,10 +93,6 @@
     },
     {
       "id": "row-17",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -136,10 +108,6 @@
     },
     {
       "id": "row-20",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -155,10 +123,6 @@
     },
     {
       "id": "row-23",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -174,10 +138,6 @@
     },
     {
       "id": "row-26",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -193,10 +153,6 @@
     },
     {
       "id": "row-27",
-      "target": {
-        "kind": "control",
-        "control_id": "exposure_compensation_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-7",
@@ -212,10 +168,6 @@
     },
     {
       "id": "row-28",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -231,10 +183,6 @@
     },
     {
       "id": "row-29",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -250,10 +198,6 @@
     },
     {
       "id": "row-30",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -269,10 +213,6 @@
     },
     {
       "id": "row-31",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -288,10 +228,6 @@
     },
     {
       "id": "row-32",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -307,10 +243,6 @@
     },
     {
       "id": "row-33",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -326,10 +258,6 @@
     },
     {
       "id": "row-34",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -345,10 +273,6 @@
     },
     {
       "id": "row-35",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -364,10 +288,6 @@
     },
     {
       "id": "row-36",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -383,10 +303,6 @@
     },
     {
       "id": "row-37",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -402,10 +318,6 @@
     },
     {
       "id": "row-38",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -421,10 +333,6 @@
     },
     {
       "id": "row-39",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -440,10 +348,6 @@
     },
     {
       "id": "row-40",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -459,10 +363,6 @@
     },
     {
       "id": "row-41",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -478,10 +378,6 @@
     },
     {
       "id": "row-42",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -497,10 +393,6 @@
     },
     {
       "id": "row-43",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -516,10 +408,6 @@
     },
     {
       "id": "row-44",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_speed_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-6",
@@ -535,10 +423,6 @@
     },
     {
       "id": "row-45",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -554,10 +438,6 @@
     },
     {
       "id": "row-46",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -573,10 +453,6 @@
     },
     {
       "id": "row-47",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -592,10 +468,6 @@
     },
     {
       "id": "row-48",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -611,10 +483,6 @@
     },
     {
       "id": "row-49",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -630,10 +498,6 @@
     },
     {
       "id": "row-50",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -649,10 +513,6 @@
     },
     {
       "id": "row-51",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -668,10 +528,6 @@
     },
     {
       "id": "row-52",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -687,10 +543,6 @@
     },
     {
       "id": "row-53",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -706,10 +558,6 @@
     },
     {
       "id": "row-54",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-1",
@@ -725,10 +573,6 @@
     },
     {
       "id": "row-55",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.down"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-9",
@@ -744,10 +588,6 @@
     },
     {
       "id": "row-56",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.left"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-9",
@@ -763,10 +603,6 @@
     },
     {
       "id": "row-58",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.right"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-9",
@@ -782,10 +618,6 @@
     },
     {
       "id": "row-60",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.up"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-9",
@@ -801,10 +633,6 @@
     },
     {
       "id": "row-63",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick"
-      },
       "electrical": {
         "kind": "adc_conjunction",
         "terms": [
@@ -832,10 +660,6 @@
     },
     {
       "id": "row-64",
-      "target": {
-        "kind": "control",
-        "control_id": "disp_back_button"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-5",
@@ -851,10 +675,6 @@
     },
     {
       "id": "row-65",
-      "target": {
-        "kind": "control",
-        "control_id": "q_button"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-5",
@@ -870,10 +690,6 @@
     },
     {
       "id": "row-66",
-      "target": {
-        "kind": "control",
-        "control_id": "menu_ok_button"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-5",
@@ -889,10 +705,6 @@
     },
     {
       "id": "row-67",
-      "target": {
-        "kind": "control",
-        "control_id": "front_command_dial"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-11",
@@ -915,10 +727,6 @@
     },
     {
       "id": "row-68",
-      "target": {
-        "kind": "control",
-        "control_id": "af_l_button"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-11",
@@ -941,10 +749,6 @@
     },
     {
       "id": "row-69",
-      "target": {
-        "kind": "control",
-        "control_id": "ae_l_button"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-11",
@@ -967,10 +771,6 @@
     },
     {
       "id": "row-70",
-      "target": {
-        "kind": "control",
-        "control_id": "fn1_button"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-11",
@@ -993,10 +793,6 @@
     },
     {
       "id": "row-71",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_mode_selector"
-      },
       "electrical": {
         "kind": "gpio_contacts",
         "connection_id": "controls-contacts-15-2-15-3",
@@ -1010,10 +806,6 @@
     },
     {
       "id": "row-72",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_mode_selector"
-      },
       "electrical": {
         "kind": "gpio_contacts",
         "connection_id": "controls-contacts-15-2-15-3",
@@ -1027,10 +819,6 @@
     },
     {
       "id": "row-73",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_mode_selector"
-      },
       "electrical": {
         "kind": "gpio_contacts",
         "connection_id": "controls-contacts-15-2-15-3",
@@ -1044,10 +832,6 @@
     },
     {
       "id": "row-74",
-      "target": {
-        "kind": "control",
-        "control_id": "auto_mode_selector_lever"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-11",
@@ -1063,10 +847,6 @@
     },
     {
       "id": "row-75",
-      "target": {
-        "kind": "control",
-        "control_id": "auto_mode_selector_lever"
-      },
       "electrical": {
         "kind": "adc",
         "connection_id": "controls-adc-11",
@@ -1082,10 +862,6 @@
     },
     {
       "id": "row-77",
-      "target": {
-        "kind": "control",
-        "control_id": "rear_command_dial"
-      },
       "electrical": {
         "kind": "gpio_contacts",
         "connection_id": "xt30ii-rear-dial-press",
@@ -1098,10 +874,6 @@
     },
     {
       "id": "row-78",
-      "target": {
-        "kind": "control",
-        "control_id": "view_mode_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-8-5",
@@ -1114,10 +886,6 @@
     },
     {
       "id": "row-79",
-      "target": {
-        "kind": "control",
-        "control_id": "playback_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-8-6",
@@ -1130,10 +898,6 @@
     },
     {
       "id": "row-80",
-      "target": {
-        "kind": "control",
-        "control_id": "delete_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-0-14",
