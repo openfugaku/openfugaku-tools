@@ -15,7 +15,7 @@ hardware selection and parameters. Diagnostic register snapshots can still be
 serialized as JSON without embedding pixel payloads.
 
 EXR II preserves its checked group/channel ordering, pixel/channel alpha,
-placement, declared sampling and rectangle interpretation. XPP preserves the
+placement, per-plane mirroring, declared sampling and rectangle interpretation. XPP preserves the
 implemented packed plane and four premultiplied layers. XP4 preserves the three
 selected plane transports, the overlay plane's single alpha and Q12 sampling.
 Unsupported control bits and formats remain errors. Modeled nearest sampling and
