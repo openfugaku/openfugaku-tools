@@ -25,9 +25,9 @@ fn get(cpu: &dyn Cpu, register: Register) -> u32 {
     u32::from_le_bytes(bytes)
 }
 
-/// Branch from `CODE` to `TARGET` and run up to 16 instructions: the result
-/// and the PC it stops at.
-fn branch_out(cpu: &dyn Cpu, window: bool) -> (String, u32) {
+/// Branch from `CODE` to `TARGET` and run up to 16 instructions: the result,
+/// the PC it stops at, and the retired instruction count.
+fn branch_out(cpu: &dyn Cpu, window: bool) -> (String, u32, Option<u64>) {
     cpu.map_zeroed(0, SIZE, 7).unwrap();
     cpu.set_execution_policy(ExecutionPolicy::Exact).unwrap();
     cpu.set_loop_window(window).unwrap();
@@ -46,7 +46,7 @@ fn branch_out(cpu: &dyn Cpu, window: bool) -> (String, u32) {
         Ok(exit) => format!("{exit:?}"),
         Err(error) => error.kind().to_string(),
     };
-    (result, get(cpu, Register::Pc))
+    (result, get(cpu, Register::Pc), cpu.instruction_progress())
 }
 
 fn unicorn() -> Box<dyn Cpu> {
@@ -60,16 +60,18 @@ fn unicorn() -> Box<dyn Cpu> {
 
 #[test]
 fn stepped_fetch_outside_every_mapping_faults() {
-    let expected = branch_out(&*unicorn(), false);
-    assert_eq!(expected.1, TARGET, "{expected:?}");
-    let actual = branch_out(&Core::new(Model::CortexA7).unwrap(), false);
-    assert_eq!(actual, expected);
+    let (u_res, u_pc, _) = branch_out(&*unicorn(), false);
+    assert_eq!((u_res.as_str(), u_pc), ("fetch-unmapped", TARGET));
+    let (d_res, d_pc, d_retired) = branch_out(&Core::new(Model::CortexA7).unwrap(), false);
+    assert_eq!((d_res, d_pc), (u_res, u_pc));
+    assert_eq!(d_retired, Some(1));
 }
 
 #[test]
 fn translated_fetch_outside_every_mapping_faults() {
-    let expected = branch_out(&*unicorn(), true);
-    assert_eq!(expected.1, TARGET, "{expected:?}");
-    let actual = branch_out(&Core::new(Model::CortexA7).unwrap(), true);
-    assert_eq!(actual, expected);
+    let (u_res, u_pc, _) = branch_out(&*unicorn(), true);
+    assert_eq!((u_res.as_str(), u_pc), ("fetch-unmapped", TARGET));
+    let (d_res, d_pc, d_retired) = branch_out(&Core::new(Model::CortexA7).unwrap(), true);
+    assert_eq!((d_res, d_pc), (u_res, u_pc));
+    assert_eq!(d_retired, Some(1));
 }

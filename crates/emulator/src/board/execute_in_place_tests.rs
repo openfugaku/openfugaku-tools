@@ -383,3 +383,28 @@ fn dynarmic_cortex_a7_refreshes_execute_in_place_after_mid_slice_write_and_due_e
     assert_eq!(get(board.cpu(0).unwrap(), arm::CORE[6]), 4);
     assert_eq!(reads.load(Ordering::SeqCst), 3072);
 }
+
+#[test]
+fn an_xip_fetch_at_the_exact_slice_budget_is_not_double_charged() {
+    let mut f = fixture(true);
+    let cpu = f.board.cpu(0).unwrap();
+    set(cpu, arm::CORE[5], FLASH as u32);
+    set(cpu, arm::CORE[6], 0);
+    set(cpu, arm::CPSR, 0xd3);
+    set(cpu, Register::Pc, 0x10000);
+    // `blx r5` consumes the whole 1-entry slice and faults on the first fetch
+    // from FLASH. Preserving `accounted` keeps the end-of-slice sync from
+    // charging that entry a second time.
+    f.board.run_for_instructions(1, 1).unwrap();
+    assert_eq!(f.board.state.borrow().instructions[0], 1);
+    assert_eq!(get(f.board.cpu(0).unwrap(), Register::Pc), FLASH as u32);
+    assert_eq!(get(f.board.cpu(0).unwrap(), arm::CORE[6]), 0);
+    assert_eq!(f.reads.load(Ordering::SeqCst), 1024);
+    // The next slice runs ADD_ONE and RETURN from the fetched copy without
+    // re-reading the device or miscounting instructions.
+    f.board.run_for_instructions(2, 1).unwrap();
+    assert_eq!(f.board.state.borrow().instructions[0], 3);
+    assert_eq!(get(f.board.cpu(0).unwrap(), arm::CORE[6]), 1);
+    assert_eq!(get(f.board.cpu(0).unwrap(), Register::Pc), 0x10004);
+    assert_eq!(f.reads.load(Ordering::SeqCst), 1024);
+}
