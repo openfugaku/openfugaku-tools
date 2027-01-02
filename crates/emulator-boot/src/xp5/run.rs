@@ -1,6 +1,6 @@
 //! The XP5 bring-up run: open a session from explicit inputs, drive it in slices and record
 //! the outcome in the run directory.
-use super::{RunFacts, Startup};
+use super::{CardFileExport, RunFacts, Startup};
 use crate::host::{parse_gpio, parse_number, parse_stub, parse_timed_poke};
 use crate::mod_loader;
 use crate::post_mortem::{parse_dumps, parse_ranges};
@@ -1074,6 +1074,14 @@ impl RunHost {
     /// and trace. Every end of a run comes here, so a run that stopped with
     /// `outcome` still leaves its records.
     pub fn finish(self, outcome: Result<(), String>) -> Result<Value, String> {
+        self.finish_with_card_exports(outcome, &[])
+    }
+
+    fn finish_with_card_exports(
+        self,
+        outcome: Result<(), String>,
+        exports: &[CardFileExport],
+    ) -> Result<Value, String> {
         let Self {
             configuration,
             configuration_id,
@@ -1138,6 +1146,24 @@ impl RunHost {
                 eprintln!("FUJIMOD XP5 mod-status.json failed: {error}");
             }
         }
+        // Export only from a stopped, successful session. Other outputs and
+        // card-image write-back have already been handled; a failed export
+        // cannot prevent them or overwrite their files.
+        let card_export = if exports.is_empty() {
+            Ok(())
+        } else if outcome.is_err() || board_finish.is_err() || interrupted.load(Ordering::Acquire) {
+            Err("requested virtual card exports skipped after unsuccessful run".into())
+        } else {
+            let errors = exports
+                .iter()
+                .filter_map(|export| export.export(&session).err())
+                .collect::<Vec<_>>();
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(errors.join("; "))
+            }
+        };
         let cleanup = [
             ("phase timing", phase_write),
             ("snapshot", snapshot_write),
@@ -1146,6 +1172,7 @@ impl RunHost {
             ("outputs", output_finish),
             ("board state", state_write),
             ("card image", card_write),
+            ("card export", card_export),
         ]
         .into_iter()
         .filter_map(|(name, result)| result.err().map(|error| format!("{name}={error}")))
@@ -1210,6 +1237,11 @@ pub(super) fn stop_error(board: &Board, policy: ExecutionPolicy, error: String) 
 
 /// Run the boot described by `run` until a budget, an interrupt or a stop.
 pub fn run_boot(run: Run) -> Result<Value, String> {
+    run_boot_with_card_exports(run, &[])
+}
+
+/// Run a headless boot and export the explicitly named files on a successful stop.
+pub fn run_boot_with_card_exports(run: Run, exports: &[CardFileExport]) -> Result<Value, String> {
     let mut host = RunHost::open(run)?;
     let outcome = loop {
         match host.step() {
@@ -1221,7 +1253,7 @@ pub fn run_boot(run: Run) -> Result<Value, String> {
             Err(error) => break Err(error),
         }
     };
-    host.finish(outcome)
+    host.finish_with_card_exports(outcome, exports)
 }
 
 /// Wall time the scripted USB host waits for one device step; the guest runs

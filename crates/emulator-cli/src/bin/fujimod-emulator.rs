@@ -62,6 +62,9 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic,\n\
 --dump ADDR:LEN[;...], --hash ADDR:LEN[;...] (XP5 and application runs; dumps go to --output DIR\n\
 or the current directory), and for XP5\n\
+--export-card-file SLOT:/CARD/PATH=DESTINATION (XP5, repeatable; after a successful headless boot;\n\
+  reads up to 96 MiB per file from the virtual card without overwriting an existing host file.\n\
+  The destination is relative to the current directory unless absolute; parent must exist.)\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...] (each processor's first entry of each address; with\n\
 --watch-every-entry, every entry in order), --watch-writes ADDR:LEN[,...] (physical),\n\
 --watch-reads ADDR:LEN[,...] (processor; one processor runs at a time).\n\
@@ -158,6 +161,7 @@ struct RunFlags {
     save_snapshot: Option<String>,
     save_nor: Option<String>,
     save_card: Option<String>,
+    card_exports: Vec<xp5::CardFileExport>,
     quantum: Option<usize>,
     mods: Vec<String>,
     patch: Option<String>,
@@ -196,7 +200,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui`, `--discovery` and `--watch-every-entry` are switches.
-const VALUED: [&str; 30] = [
+const VALUED: [&str; 31] = [
     "--camera",
     "--actions",
     "--picture",
@@ -216,6 +220,7 @@ const VALUED: [&str; 30] = [
     "--save-snapshot",
     "--save-nor",
     "--save-card",
+    "--export-card-file",
     "--quantum",
     "--mod",
     "--patch",
@@ -294,14 +299,16 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
                     return Err(format!("duplicate option: {key}"));
                 }
             }
-            "--mod" | "--stub" => {
+            "--mod" | "--stub" | "--export-card-file" => {
                 let text = value
                     .into_string()
                     .map_err(|_| format!("{key} must be UTF-8"))?;
                 if key == "--mod" {
                     run.mods.push(text);
-                } else {
+                } else if key == "--stub" {
                     run.stubs.push(text);
+                } else {
+                    run.card_exports.push(xp5::CardFileExport::parse(&text)?);
                 }
             }
             _ => {
@@ -313,6 +320,9 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
                 }
             }
         }
+    }
+    if gui && !run.card_exports.is_empty() {
+        return Err("--export-card-file requires a headless boot".into());
     }
     let camera = camera.ok_or_else(|| format!("{command} needs --camera\n\n{HELP}"))?;
     if camera == Source::Stdin && actions == Some(Source::Stdin) {
@@ -985,6 +995,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             ("hash", run.hash.is_some()),
             ("save_nor", run.save_nor.is_some()),
             ("save_card", run.save_card.is_some()),
+            ("export-card-file", !run.card_exports.is_empty()),
         ],
     )?;
     boot_options
@@ -1314,7 +1325,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     let mut run = run;
     let client =
         ff80.then(|| ff80_client::spawn(&mut run, boot_options.actions.ff80_reads.clone()));
-    let report = xp5::run_boot(run)?;
+    let report = xp5::run_boot_with_card_exports(run, &run_options.card_exports)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
@@ -1336,6 +1347,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     options.refuse_run(
         "application-profile",
         &[
+            ("export-card-file", !run.card_exports.is_empty()),
             ("manifest", run.manifest.is_some()),
             ("watch_pcs", run.watch_pcs.is_some()),
             ("watch_writes", run.watch_writes.is_some()),
@@ -1965,6 +1977,42 @@ mod tests {
             .is_err()
         );
         assert!(parse_command(args(&["open", "--camera", "a.json", "--output", "out"])).is_err());
+    }
+
+    #[test]
+    fn card_exports_repeat_and_require_a_headless_boot() {
+        let boot = arguments(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--export-card-file",
+                "1:/DCIM/A.JPG=first.jpg",
+                "--export-card-file",
+                "2:/DCIM/B.JPG=second.jpg",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(boot.run.card_exports.len(), 2);
+        assert_eq!(
+            boot.run.card_exports[0],
+            xp5::CardFileExport::parse("1:/DCIM/A.JPG=first.jpg").unwrap()
+        );
+        for invalid in [
+            vec!["boot", "--camera", "a", "--export-card-file"],
+            vec!["boot", "--camera", "a", "--export-card-file", "3:/A.JPG=a"],
+            vec!["open", "--camera", "a", "--export-card-file", "1:/A.JPG=a"],
+            vec![
+                "boot",
+                "--camera",
+                "a",
+                "--gui",
+                "--export-card-file",
+                "1:/A.JPG=a",
+            ],
+        ] {
+            assert!(parse_command(args(&invalid)).is_err(), "{invalid:?}");
+        }
     }
 
     #[test]

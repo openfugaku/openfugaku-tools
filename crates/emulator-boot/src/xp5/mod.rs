@@ -4,6 +4,8 @@
 //! the caller as paths. CPU execution and device scheduling belong to the shared XP5 session;
 //! this crate assembles its inputs, drives the run in slices and records the outcome.
 
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+mod card_export;
 mod card_image;
 mod display_output;
 pub mod firmware;
@@ -23,9 +25,13 @@ mod rom_start;
 mod run;
 
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+pub use card_export::CardFileExport;
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub use handover_cache::HandoverCache;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
-pub use run::{DUMP_LIMIT, Run, RunHost, UsbClient, UsbReply, UsbRequest, run_boot};
+pub use run::{
+    DUMP_LIMIT, Run, RunHost, UsbClient, UsbReply, UsbRequest, run_boot, run_boot_with_card_exports,
+};
 
 use fujimod_catalog::reference::PowerSupplyBinding;
 use fujimod_catalog_configuration::{RunEngine, RunStart};
