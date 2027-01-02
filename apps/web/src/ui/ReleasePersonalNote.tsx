@@ -1,4 +1,5 @@
 import { For, Show } from 'solid-js';
+import { emulatorPath } from '../bodies/routes';
 import { ManualFeatureLink } from './ManualFeatureLink';
 import { releaseData, releaseDate } from '../release-data';
 import type { SiteReleaseData } from '../site-releases';
@@ -158,7 +159,7 @@ function PreviousNote(props: { data: SiteReleaseData }) {
         </p>
         <p>
           Run it from your <a href="/#download">SD card</a> without changing your camera’s firmware,
-          or <a href="/#software">try it in your browser</a> first.{' '}
+          or <a href={emulatorPath}>try it in your browser</a> first.{' '}
           <a href="https://discord.gg/jWvFPakw7X">Join us on Discord</a> to report bugs, request
           features or help build it.
         </p>

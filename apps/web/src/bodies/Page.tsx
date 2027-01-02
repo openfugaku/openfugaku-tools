@@ -1,6 +1,6 @@
 import { SegmentedControl } from '@fujimod/emulator-ui/ui/SegmentedControl';
 import firmwareVersions from '../../../../catalog/firmware-versions.generated.json';
-import { createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js';
+import { createMemo, createSignal, For, lazy, Loading, onSettled, Show } from 'solid-js';
 import generations from '../../devices/generations.generated.json';
 import releaseBodies from '../../devices/release-bodies.generated.json';
 import { Breadcrumb } from '../ui/Breadcrumb';
@@ -9,14 +9,18 @@ import { downloadableModels, releaseStatus } from './availability';
 import type { FirmwareLibrary } from '../cameras/firmware-library';
 import { FeatureIcon } from '../home/FeatureIcon';
 import { catalog } from '../home/catalog';
-import { manualRoot } from '../docs/manual-routes';
 import { cameraProgress } from '../ui/catalog-progress';
 import { phases, stepPassed, outcomeLabel, type FirmwareProgress } from '../ui/camera-progress';
 import { illustration } from '../ui/cameras';
 import '../ui/feature-hover-card.css';
 import { CameraNote } from './CameraNote';
 import { bodyFeatures, features } from './features';
-import { latestReleasePath, type Body } from './routes';
+import { releaseBody, type Body } from './routes';
+import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
+import { ReleaseHighlights } from '../home/ReleaseHighlights';
+import { ReleaseNotes } from '../cameras/ReleaseNotes';
+import { cameraHistory } from '../releases/days';
+import { loadLiveReleases, releaseDate, releaseHistory } from '../release-data';
 import './body.css';
 
 const RecoveryForm = lazy(async () => ({
@@ -265,7 +269,6 @@ function FeatureList(props: {
             onInput={(e) => setQuery(e.currentTarget.value)}
           />
         </Show>
-        <a href={manualRoot}>Manual ›</a>
       </div>
       <Show
         when={matches().length}
@@ -282,7 +285,9 @@ function FeatureList(props: {
                 <div class="body-feature-grid">
                   <For each={rows()}>
                     {(feature) => (
-                      <a href={feature.href}>
+                      <a
+                        href={feature.href?.replace(/(?=#|$)/, '?body=' + releaseBody(props.model))}
+                      >
                         <div>
                           <FeatureIcon name={feature.icon} />
                         </div>
@@ -306,6 +311,84 @@ function FeatureList(props: {
   );
 }
 
+type CameraRelease = ReturnType<typeof cameraHistory>[number];
+
+function VersionNotes(props: { release: CameraRelease }) {
+  return (
+    <>
+      <Show when={props.release.introductions}>{(text) => <ReleaseNotes text={text()} />}</Show>
+      <Show
+        when={props.release.changes}
+        fallback={
+          <Show when={!props.release.introductions}>
+            <p>No changes listed for this camera.</p>
+          </Show>
+        }
+      >
+        {(text) => <ReleaseNotes text={text()} />}
+      </Show>
+    </>
+  );
+}
+
+function VersionDate(props: { release: CameraRelease }) {
+  return (
+    <time datetime={props.release.date}>{releaseDate.format(new Date(props.release.date))}</time>
+  );
+}
+
+const EARLIER = 2;
+
+/** The newest release with its own highlights and changes, then a closed row per earlier one. */
+function VersionHistory(props: { model: string }) {
+  const releases = createMemo(() => cameraHistory(releaseHistory(), props.model));
+  const [all, setAll] = createSignal(false);
+  const earlier = () => releases().slice(1, all() ? undefined : 1 + EARLIER);
+  onSettled(() => {
+    void loadLiveReleases();
+  });
+  return (
+    <article class="home-release-notes body-versions">
+      <h2 class="body-versions-title">Version history</h2>
+      <Show when={releases()[0]} fallback={<p>No release for this camera yet.</p>}>
+        {(latest) => (
+          <section class="body-latest" aria-labelledby="latest-version">
+            <header>
+              <h3 id="latest-version">{latest().version}</h3>
+              <span class="body-latest-label">Latest</span>
+              <VersionDate release={latest()} />
+            </header>
+            <ReleaseHighlights version={latest().version} model={props.model} />
+            <details>
+              <summary>All changes in {latest().version}</summary>
+              <VersionNotes release={latest()} />
+            </details>
+          </section>
+        )}
+      </Show>
+      <Show when={earlier().length}>
+        <h3 class="body-earlier">Earlier versions</h3>
+        <For each={earlier()}>
+          {(release) => (
+            <details>
+              <summary>
+                {release.version}
+                <VersionDate release={release} />
+              </summary>
+              <VersionNotes release={release} />
+            </details>
+          )}
+        </For>
+        <Show when={!all() && releases().length > 1 + EARLIER}>
+          <button type="button" class="body-versions-all" onClick={() => setAll(true)}>
+            Show all {releases().length} versions
+          </button>
+        </Show>
+      </Show>
+    </article>
+  );
+}
+
 export default function BodyPage(props: { body: Body }) {
   const { model } = props.body;
   const progress = cameraProgress[model];
@@ -326,9 +409,11 @@ export default function BodyPage(props: { body: Body }) {
             <div class="body-navigation">
               <Breadcrumb parent={{ href: '/#camera-table', label: 'Cameras' }} current={model} />
               <Show when={available()}>
-                <a class="body-feature-jump" href={props.body.path + '#features'}>
-                  Features ↓
-                </a>
+                <nav class="body-jumps" aria-label="On this page">
+                  <a href={props.body.path + '#download'}>Download</a>
+                  <a href={props.body.path + '#versions'}>Versions</a>
+                  <a href={props.body.path + '#features'}>Features</a>
+                </nav>
               </Show>
             </div>
             <div class="body-overview">
@@ -340,17 +425,22 @@ export default function BodyPage(props: { body: Body }) {
                   ready={state.catalogReady}
                   requiredVersion={release()?.version}
                 />
-                <Show when={available()}>
-                  <a class="body-release-link" href={latestReleasePath(model)}>
-                    <span>
-                      Fujimod{' '}
-                      {state.release?.firmwareTags[release()?.id ?? ''] ?? state.release?.release}
-                    </span>
-                    <span>Download &amp; install ›</span>
-                  </a>
-                </Show>
               </div>
-              <CameraNote model={model} />
+              <section class="home-release body-release-section" id="versions">
+                <Show when={available()}>
+                  <SdBootV2Download
+                    direct
+                    selection={{
+                      params: new URLSearchParams({ body: releaseBody(model) }),
+                      onChange: () => undefined,
+                    }}
+                    release={state.release}
+                    catalog={state.catalog.firmwares}
+                  />
+                </Show>
+                <CameraNote model={model} />
+                <VersionHistory model={model} />
+              </section>
               {emulator}
               <div class="body-results">
                 <Progress progress={progress} />

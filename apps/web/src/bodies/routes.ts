@@ -8,6 +8,8 @@ function bodySlug(model: string) {
 export function bodyPath(model: string) {
   return '/bodies/' + bodySlug(model) + '/';
 }
+/** Where pages without a camera of their own send people who want the emulator. */
+export const emulatorPath = bodyPath('X70') + '#software';
 // Release links use compact model names, independent of firmware and body page paths.
 export function releaseBody(model: string) {
   return model.toLowerCase().replace(/[- ]/g, '');

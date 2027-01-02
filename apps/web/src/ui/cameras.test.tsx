@@ -419,7 +419,7 @@ test('available downloads take priority over plans, independently of progress', 
     new Set(['X70']),
   );
   expect([...host.querySelectorAll('.camera-status')].map((el) => el.textContent)).toEqual([
-    'Download available',
+    'Download',
     'Release planned',
     'Work in progress',
   ]);

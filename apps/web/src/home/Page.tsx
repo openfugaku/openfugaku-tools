@@ -2,7 +2,7 @@ import { downloadableModels } from '../bodies/availability';
 import { Show, onSettled, createMemo } from 'solid-js';
 import { CameraSession } from './CameraSession';
 import { ReleasePersonalNote } from '../ui/ReleasePersonalNote';
-import { CameraTable } from '../ui/cameras';
+import { CameraTable, ReleasedCameras } from '../ui/cameras';
 import { cameraProgress } from '../ui/catalog-progress';
 import generations from '../../devices/generations.generated.json';
 import releaseBodies from '../../devices/release-bodies.generated.json';
@@ -39,7 +39,7 @@ export default function Home() {
         return (
           <>
             <ReleasePersonalNote />
-            <FeatureReels recipeCount={recipeCatalog(state.release?.sd_card_files).length} />
+            <ReleasedCameras columns={generations} downloadable={downloads()} />
             <section class="home-release">
               <Show when={latest()}>
                 {(release) => (
@@ -51,7 +51,12 @@ export default function Home() {
                   </h2>
                 )}
               </Show>
-              <SdBootV2Download release={state.release} catalog={state.catalog.firmwares} />
+              <SdBootV2Download
+                direct
+                selection={{ params: new URLSearchParams(), onChange: () => undefined }}
+                release={state.release}
+                catalog={state.catalog.firmwares}
+              />
               <Show when={latest()}>
                 {(release) => (
                   <article class="home-release-notes">
@@ -65,14 +70,16 @@ export default function Home() {
                 )}
               </Show>
             </section>
-            {emulator}
+            <FeatureReels recipeCount={recipeCatalog(state.release?.sd_card_files).length} />
             <CameraTable
               downloadable={downloads()}
               allBodies
+              title="Progress by camera"
               columns={generations}
               progress={cameraProgress}
               nextRelease={nextRelease}
             />
+            {emulator}
           </>
         );
       }}

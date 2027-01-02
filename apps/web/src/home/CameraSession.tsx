@@ -17,6 +17,23 @@ import { EmulatorFeedback } from '@fujimod/emulator-ui/Feedback';
 import { ViewportControls } from '@fujimod/emulator-ui/ViewportControls';
 import '../home/site.css';
 
+/** Releases load above the emulator and push it down, so hold a link's target in place until
+ * the visitor scrolls or the page has had time to load. */
+function keepInView(selector: string) {
+  const scroll = () => document.querySelector(selector)?.scrollIntoView();
+  const resized = new ResizeObserver(scroll);
+  const taken = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  const stop = () => {
+    clearTimeout(timer);
+    resized.disconnect();
+    for (const event of taken) window.removeEventListener(event, stop);
+  };
+  const timer = setTimeout(stop, 8000);
+  resized.observe(document.body);
+  for (const event of taken) window.addEventListener(event, stop, { passive: true });
+  return stop;
+}
+
 export function CameraSession(props: {
   model?: string;
   children: (state: HomeState, emulator: JSX.Element, library: FirmwareLibrary) => JSX.Element;
@@ -26,6 +43,8 @@ export function CameraSession(props: {
   const [feedback, setFeedback] = createSignal<{
     event: 'feedback' | 'crash';
   }>();
+  // The home page shows its emulator only on request; each camera's page has its own.
+  const [requested, setRequested] = createSignal(false);
   const library = createFirmwareLibrary(async (file) => {
     if (!file.size || file.size > 256 * 1024 * 1024)
       throw Error('Choose a firmware DAT smaller than 256 MB.');
@@ -43,7 +62,17 @@ export function CameraSession(props: {
   onSettled(() => {
     const app = startHome(state, setState, { viewer, workspace, lcd }, library, props.model);
     setRuntime(app);
-    if (new URLSearchParams(location.search).has('feedback')) setFeedback({ event: 'feedback' });
+    const params = new URLSearchParams(location.search);
+    if (params.has('feedback')) setFeedback({ event: 'feedback' });
+    const linked = () => ['#software', '#workspace'].includes(location.hash);
+    let stopKeeping = () => {};
+    const request = () => {
+      if (linked() || params.has('scenario') || params.has('feedback')) setRequested(true);
+      stopKeeping();
+      if (linked()) stopKeeping = keepInView(location.hash);
+    };
+    request();
+    window.addEventListener('hashchange', request);
     const dragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
     };
@@ -55,6 +84,8 @@ export function CameraSession(props: {
     window.addEventListener('dragover', dragOver);
     window.addEventListener('drop', drop);
     return () => {
+      window.removeEventListener('hashchange', request);
+      stopKeeping();
       window.removeEventListener('dragover', dragOver);
       window.removeEventListener('drop', drop);
       app.dispose();
@@ -71,16 +102,15 @@ export function CameraSession(props: {
               library.entries().some((entry) => entry.sha256 === firmware.sha256)),
         )
       : state.cameras.find((entry) => entry.firmware.id === 'x70-110' && entry.emu && entry.mod);
+  const emulatorHidden = () =>
+    !state.activeCamera && (props.model ? !target() : state.idle && !requested());
   return (
     <>
       <SiteFrame localEmulator={!!props.model && !!target()}>
         <main>
           {props.children(
             state,
-            <div
-              class={{ 'body-emulator': !!props.model }}
-              hidden={!!props.model && !target() && !state.activeCamera}
-            >
+            <div class={{ 'body-emulator': !!props.model }} hidden={emulatorHidden()}>
               <div class="emulator-heading">
                 <h2 class="section-heading" id="software">
                   Emulator
