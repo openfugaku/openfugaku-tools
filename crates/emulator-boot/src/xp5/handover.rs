@@ -63,6 +63,13 @@ pub(crate) fn engines(
     }))
 }
 
+/// The part a session opened to restore a snapshot plays. The snapshot was
+/// saved after the EL3 stages, so nothing runs on the startup engine and the
+/// session opens as the one that receives the cores.
+pub(crate) fn restored(engines: Option<Engines>) -> Option<Handover> {
+    engines.map(|_| Handover::Target)
+}
+
 /// Whether a run of this configuration in `mode` under `policy` starts above
 /// EL1 on a board whose A53 cores run EL0 and EL1 only, and so runs its first
 /// stages on Unicorn.
@@ -397,6 +404,31 @@ fn resume(
 mod tests {
     use super::*;
     use fujimod_catalog_configuration::RunCpuBackend;
+
+    #[test]
+    fn a_snapshot_of_a_start_above_el1_opens_as_the_receiving_session() {
+        let role = |mut configuration: ResolvedConfiguration, engine| {
+            configuration.override_engine(engine).unwrap();
+            restored(engines(&configuration, Mode::Strict, ExecutionPolicy::Exact).unwrap())
+        };
+        for (body, overlay) in [
+            ("xe5-112", "xe5-112-sd-card-start"),
+            ("xm5-130", "xm5-130-setup-start"),
+        ] {
+            let start = || ResolvedConfiguration::with_overlays(body, &[overlay.into()]).unwrap();
+            assert_eq!(
+                role(start(), RunEngine::Hypervisor),
+                Some(Handover::Target),
+                "{overlay}"
+            );
+            // Unicorn holds the EL3 start itself.
+            assert_eq!(role(start(), RunEngine::Unicorn), None, "{overlay}");
+        }
+        // A loader start is already at EL1.
+        let loader = ResolvedConfiguration::bundled("xh2-533").unwrap();
+        assert_eq!(loader.start, RunStart::Loader);
+        assert_eq!(role(loader, RunEngine::Hypervisor), None);
+    }
 
     #[test]
     fn starts_above_el1_hand_over_to_an_el1_only_engine() {
