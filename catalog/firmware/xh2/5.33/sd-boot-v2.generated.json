@@ -1,0 +1,105 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "xh2-533-sd-boot-v2",
+  "firmware_id": "xh2-533",
+  "update_sha256": "6f9d3d86e5a93ffc3666712e31c9bb83cb798bfaec581fa27fc5a21882546d58",
+  "update_offset": 628,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 3820954274
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 73728,
+    "load_address": 4286578688,
+    "crc32": 1201498905
+  },
+  "initializer_call": {
+    "address": 4286578804,
+    "word": 2483027995
+  },
+  "reset_stage": {
+    "flash_offset": 163840,
+    "size": 77824,
+    "load_address": 0,
+    "crc32": 3955984745
+  },
+  "section4_load": {
+    "decode": 11936,
+    "call_site": 9956,
+    "call_word": 2483028463,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 17829888,
+    "size": 12034048,
+    "flash_offset": 3145728,
+    "flash_size": 5505024
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 262144,
+      "size": 123712
+    },
+    {
+      "id": "0 bss",
+      "address": 385856,
+      "size": 4586688
+    },
+    {
+      "id": "1",
+      "address": 5767168,
+      "size": 7394632
+    },
+    {
+      "id": "2",
+      "address": 15335424,
+      "size": 691251
+    },
+    {
+      "id": "4",
+      "address": 17829888,
+      "size": 12034048
+    },
+    {
+      "id": "4 bss",
+      "address": 29863936,
+      "size": 13824000
+    },
+    {
+      "id": "5",
+      "address": 43687936,
+      "size": 15515648
+    },
+    {
+      "id": "5 bss",
+      "address": 59203584,
+      "size": 25194496
+    },
+    {
+      "id": "6 bss",
+      "address": 59203584,
+      "size": 25194496
+    },
+    {
+      "id": "3 bss",
+      "address": 204160,
+      "size": 103232
+    },
+    {
+      "id": "overlays",
+      "address": 84398080,
+      "size": 14876672
+    }
+  ],
+  "resident_region": {
+    "address": 13172736,
+    "size": 262144
+  }
+}
