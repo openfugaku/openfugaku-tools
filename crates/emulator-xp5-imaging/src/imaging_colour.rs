@@ -58,8 +58,9 @@
 //!   12..0, m10 bits 28..16), 13-bit signed, unity 0x400: the builder writes the identity
 //!   0x400, 0, 0, 0x400 when the stage is off, else a table entry of the job's film simulation
 //!   scaled by the three saturation bytes; the monochrome film simulations get a zero matrix
-//!   `[S]`. Row 0 is Cb, row 1 is Cr `[G]`. The firmware keeps the RGB matrix mild and sets the
-//!   saturation here `[S]`.
+//!   `[S]`. Row 0 is Cr and row 1 is Cb, each acting on `(Cr, Cb)` (the same layout and law
+//!   as the X-Processor 4 YCbCr page in `emulator-xpp`). The firmware keeps the RGB matrix
+//!   mild and sets the saturation here `[S]`.
 //! * Luma bands, 0xffd07258: four luma bounds (one byte each) and five `(shift, gain)` pairs.
 //!   Word i at 0xffd0725c + 4 i holds the shift in its low half (11-bit signed) and the gain in
 //!   its high half (10-bit unsigned), both Q8: the band of the output luma Y (the first band
@@ -76,15 +77,25 @@
 //!   `[4,4,8,16,32,64,128,256,512,512,512,1024,1024]` (sum 4096, `T_BITS = 9`, 512 = x1) give
 //!   `g(b)` from a 12-bit weighted luma `b`:
 //!   `b = clamp(((wR >> 2) * 6 + (wG >> 2) * 14 + (wB >> 2) * 12) >> 5, 0, 4095)`. Applied
-//!   after colour gains and before the film matrix and curves: `x12 = min((w * g) >> 11, 4095)`,
-//!   `x14 = x12 << 2`. Inert when all 40 u16 are 0 or all `0x0200` (the unity record).
+//!   after colour gains and before the film matrix and curves at 14-bit precision:
+//!   `x14 = clamp((w * g + 256) >> 9, 0, 16383)`. Inert when all 40 u16 are 0 or all `0x0200`
+//!   (the unity record).
+//! * Tone white-balance gains, 0xffd06088 (R bits 13..0, G bits 29..16) and 0xffd0608c (B bits
+//!   13..0) ([`tone_wb_gains`]): three 14-bit unsigned absolute Q12 white-balance factors
+//!   (the same tone-page `+0x088/+0x08c` registers and law as `emulator-xpp`'s
+//!   `with_absolute_white_balance`). On card-RAW develops, when all three channels are
+//!   non-zero and not the neutral `0x3fff` fill, each sample maps directly to its unclamped
+//!   14-bit level `((s - black) * 16383 / (white - black)) * gain / 4096` without a separate
+//!   calibrated `card_raw_level_gain`.
 //! * Processing group 13 wrapper, 0xffd0b500..0xffd0b5f4 ([`Group13`]): 62 words, two Q10
 //!   matrices, two tone curves (31 points in ten cubic Bezier pieces: ten step fields, three
 //!   control points a piece plus the shared start) and two
 //!   enable bits. Inert when enable A (`0xffd0b500` bit 0) is clear.
 //! * Extra-colour bank 0, 0xffd07300..0xffd07334 ([`ExtraColour`]): 16-bit slots holding a
-//!   2 x 2 matrix, the hue-window half widths and the two band tables. Inert when header bit
-//!   14 is clear, the amplitude is zero or the matrix is the 128-identity.
+//!   Q9 2 x 2 rotation `(u, v)` of `(Cr, Cb)`, the two tangent-window widths, amplitude and
+//!   the two band tables (group A on luma `Y`, group B on `t = width * |v| / u` for `u > 0`,
+//!   matching `emulator-xpp`'s `HueWindow`). Inert when header bit 14 is clear, the amplitude
+//!   is zero or the matrix is the 128-identity.
 //! * Selective colour, 0xffd08100..0xffd081a4 ([`SelectiveColour`]): the node law of the
 //!   color-chrome library, header planes, six node rows, boundaries in degrees and a tint. Inert
 //!   when the enable is clear, the mode is not 1, or the rows are not scaled copies of the two
@@ -180,6 +191,26 @@ impl CardRawCalibration {
     pub fn exposure(&self) -> f64 {
         1.0 / self.level_gain
     }
+}
+
+/// RIFP word offset (from `0xffd02000`) of the tone page's absolute Q12 white-balance gains
+/// (`0xffd06088`: bits 13..0 = red, bits 29..16 = green; `0xffd0608c`: bits 13..0 = blue;
+/// 14-bit unsigned each). Same tone-page `+0x088/+0x08c` registers as X-Processor 4
+/// (`emulator-xpp::FirmwareColor::with_absolute_white_balance`).
+pub const TONE_WB_GAINS: u64 = 0x4088;
+
+/// Parse the tone page's absolute Q12 white-balance gains ([`TONE_WB_GAINS`]) from the RIFP
+/// words `word` (offsets from `0xffd02000`) as `[red, green, blue]`. Returns `None` when any
+/// channel is zero or all three hold the firmware's neutral `0x3fff` fill.
+pub fn tone_wb_gains(word: impl Fn(u64) -> u32) -> Option<[u16; 3]> {
+    let rg = word(TONE_WB_GAINS);
+    let r = (rg & 0x3fff) as u16;
+    let g = ((rg >> 16) & 0x3fff) as u16;
+    let b = (word(TONE_WB_GAINS + 4) & 0x3fff) as u16;
+    if r == 0 || g == 0 || b == 0 || [r, g, b] == [FULL as u16; 3] {
+        return None;
+    }
+    Some([r, g, b])
 }
 
 /// RIFP word offset (from `0xffd02000`) of the firmware's focal/lens-dependent radial
@@ -600,8 +631,6 @@ const EXTRA_COLOUR_ENABLE: u32 = 1 << 14;
 const EXTRA_COLOUR_MODE_SHIFT: u32 = 24;
 /// The extra-colour bank 0 words (bank 1, the same 128-identity, sits at `+0x38`).
 const EXTRA_COLOUR_BANK: u64 = 0x5300;
-/// Degrees of chroma hue per unit of the window fields `v4` / `v5` (measured X100VI law).
-const EXTRA_COLOUR_DEGREES_PER_UNIT: f64 = 0.385;
 /// The 2 x 2 matrix of the inert words: the 128-identity (film-1/4 bank 0 and bank 1).
 const EXTRA_COLOUR_IDENTITY: [i32; 4] = [128, 0, 0, 128];
 
@@ -724,13 +753,10 @@ impl GainRow {
         weighted.clamp(0, 4095) as usize
     }
 
-    /// Apply the row to 14-bit linear RGB: `min((w * g) >> 11, 4095) << 2`.
+    /// Apply the row to 14-bit linear RGB at 14-bit precision: `clamp((w * g + 256) >> 9, 0, FULL)`.
     fn apply(&self, rgb: [i32; 3]) -> [i32; 3] {
         let gain = i64::from(self.lut[self.luma(rgb)]);
-        rgb.map(|w| {
-            let level = (i64::from(w) * gain) >> 11;
-            (level.clamp(0, 4095) as i32) << 2
-        })
+        rgb.map(|w| ((i64::from(w) * gain + 256) >> 9).clamp(0, i64::from(FULL)) as i32)
     }
 }
 
@@ -987,13 +1013,14 @@ pub struct ExtraColour {
     /// The group-4 header's mode field (`0xffd07100` bits 24-25): 0 for film-9 / film-12, 2 for
     /// film-11. Not part of the measured law; carried for the log line.
     pub mode: u32,
-    /// The 2 x 2 signed 11-bit matrix `[m00, m01, m10, m11]`; its off-diagonal pair fixes the
-    /// hue axis `degrees(atan2(m00, -m10))`.
+    /// The 2 x 2 signed 11-bit Q9 rotation matrix `[r0, r1, r2, r3]` acting on `(Cr, Cb)`:
+    /// `u = (r0 * Cr + r1 * Cb) / 512`, `v = (r2 * Cr + r3 * Cb) / 512`.
     pub matrix: [i32; 4],
-    /// Hue-window half widths `[above, below]` = `[v4, v5]`, 10-bit, 0.385 degrees a unit.
+    /// Hue-window tangent widths `[high, low]` = `[v4, v5]` (10-bit unsigned: `v4` for `v < 0`,
+    /// `v5` for `v >= 0`).
     pub window: [i32; 2],
-    /// Amplitude `v6`, signed 9-bit: the chroma gain at the window centre is `1 + v6 / 256` at
-    /// unity bands (negative darkens the hue window).
+    /// Amplitude `v6`, signed 9-bit: the chroma gain at unity bands is `1 + v6 / 256`
+    /// (negative desaturates the hue window).
     pub amplitude: i32,
     /// Group A (output luma `Y`): three knot bytes, four slopes and four gains.
     pub knots_a: [i32; 3],
@@ -1001,13 +1028,14 @@ pub struct ExtraColour {
     pub slope_a: [i32; 4],
     /// Group A gains (signed 12-bit, unity 0x100).
     pub gain_a: [i32; 4],
-    /// Group B (chroma magnitude `hypot(Cb, Cr)`): two knot bytes, three slopes and three gains.
+    /// Group B (rotated-plane tangent `t = width * |v| / u`): two knot bytes, three slopes
+    /// and three gains.
     pub knots_b: [i32; 2],
     /// Group B slopes (signed 12-bit).
     pub slope_b: [i32; 3],
     /// Group B gains (signed 12-bit, unity 0x100).
     pub gain_b: [i32; 3],
-    /// The hue axis in degrees `0..360`: `degrees(atan2(m00, -m10))`.
+    /// The hue axis in degrees `0..360`: `degrees(atan2(r0, -r2))` (diagnostic only).
     axis: f64,
 }
 
@@ -1069,12 +1097,6 @@ impl ExtraColour {
         })
     }
 
-    /// The hue window half width in degrees on the `d < 0` (below, `v5`) or `d >= 0` (above,
-    /// `v4`) side of the axis (`window` is `[v4, v5]` = `[above, below]`).
-    pub fn half_width(&self, below: bool) -> f64 {
-        EXTRA_COLOUR_DEGREES_PER_UNIT * f64::from(self.window[usize::from(below)])
-    }
-
     /// One band of the law: `(gain_i + slope_i * key / 256) / 256` where the band `i` is the
     /// number of knots `<= key` (`numpy.searchsorted(..., side = "right")`), capped at the last
     /// band.
@@ -1084,21 +1106,23 @@ impl ExtraColour {
         (f64::from(gains[band]) + f64::from(slopes[band]) * key / 256.0) / 256.0
     }
 
-    /// The chroma gain of the law at output luma `y` and centred chroma `(cb, cr)`:
-    /// `1 + v6 / 256 * w(d) * A(y) * B(hypot(cb, cr))`.
+    /// The chroma gain of the law at output luma `y` and centred chroma `(cb, cr)` (matching
+    /// `emulator-xpp`'s `HueWindow`): rotate `(Cr, Cb)` by the Q9 matrix into `(u, v)`, return
+    /// unity when `u <= 0`, else `1 + v6 / 256 * A(y) * clamp(B(width * |v| / u), 0, 1)`.
     pub fn gain(&self, y: i32, cb: i32, cr: i32) -> f64 {
         let (cb, cr) = (f64::from(cb), f64::from(cr));
-        let d = (cr.atan2(cb).to_degrees() - self.axis + 180.0).rem_euclid(360.0) - 180.0;
-        let half = self.half_width(d < 0.0);
-        let t = if half > 0.0 {
-            (1.0 - d.abs() / half).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let w = (t * std::f64::consts::FRAC_PI_2).sin().powi(2);
+        let [r0, r1, r2, r3] = self.matrix;
+        let u = (f64::from(r0) * cr + f64::from(r1) * cb) / 512.0;
+        if u <= 0.0 {
+            return 1.0;
+        }
+        let v = (f64::from(r2) * cr + f64::from(r3) * cb) / 512.0;
+        // Word 2 holds low half (`window[1]`, v5) for v >= 0 and high half (`window[0]`, v4) for v < 0.
+        let width = f64::from(self.window[usize::from(v >= 0.0)]);
+        let t = width * v.abs() / u;
         let a = Self::band(&self.knots_a, &self.slope_a, &self.gain_a, f64::from(y));
-        let b = Self::band(&self.knots_b, &self.slope_b, &self.gain_b, cb.hypot(cr));
-        1.0 + f64::from(self.amplitude) / 256.0 * w * a * b
+        let b = Self::band(&self.knots_b, &self.slope_b, &self.gain_b, t).clamp(0.0, 1.0);
+        1.0 + f64::from(self.amplitude) / 256.0 * a * b
     }
 
     /// The extra-colour law on one pixel's 8-bit YCbCr (`Y 0..255`, `Cb` / `Cr` offset by 128, as
@@ -1749,7 +1773,9 @@ impl ColourPath {
             });
         }
         let bytes: [i32; 3] = match &self.curves {
-            Some(curves) => std::array::from_fn(|c| i32::from(curves[c][rgb[c] as usize] >> 6)),
+            Some(curves) => {
+                std::array::from_fn(|c| i32::from((curves[c][rgb[c] as usize] + 32) >> 6).min(255))
+            }
             None => rgb.map(|level| i32::from(srgb()[level as usize])),
         };
         let ycbcr = self.ycbcr.unwrap_or(BT601);
@@ -1757,9 +1783,9 @@ impl ColourPath {
             |row: [i32; 3]| (row[0] * bytes[0] + row[1] * bytes[1] + row[2] * bytes[2] + 512) >> 10;
         let (y, mut cb, mut cr) = (row(ycbcr[0]), row(ycbcr[1]), row(ycbcr[2]));
         if let Some(m) = &self.chroma {
-            (cb, cr) = (
-                (m[0][0] * cb + m[0][1] * cr + 512) >> 10,
-                (m[1][0] * cb + m[1][1] * cr + 512) >> 10,
+            (cr, cb) = (
+                (m[0][0] * cr + m[0][1] * cb + 512) >> 10,
+                (m[1][0] * cr + m[1][1] * cb + 512) >> 10,
             );
         }
         if let Some(bands) = &self.luma_bands {
@@ -1818,11 +1844,11 @@ impl ColourPath {
         }
         if let Some(extra) = &self.extra_colour {
             parts.push(format!(
-                "extra colour bank 0 (mode {}, axis {:.1} deg, window {:.1}/{:.1} deg, amplitude {:+}/256, knots A {:?} B {:?}, shared pair chroma)",
+                "extra colour bank 0 (mode {}, axis {:.1} deg, widths {}/{}, amplitude {:+}/256, knots A {:?} B {:?}, shared pair chroma)",
                 extra.mode,
                 extra.axis,
-                extra.half_width(false),
-                extra.half_width(true),
+                extra.window[0],
+                extra.window[1],
                 extra.amplitude,
                 extra.knots_a,
                 extra.knots_b,
@@ -1897,6 +1923,20 @@ pub fn linear_levels_unclipped(response: &xtrans::Response) -> Box<[Vec<f64>; 3]
     Box::new(std::array::from_fn(|c| {
         (0..=u16::MAX)
             .map(|sample| response.linear(c, sample) * f64::from(FULL))
+            .collect()
+    }))
+}
+
+/// Unclamped 14-bit linear levels scaled directly by the tone page's absolute Q12 white-balance
+/// gains ([`tone_wb_gains`], `[R, G, B]`): each sample `s` maps to
+/// `((s.saturating_sub(BLACK)) * FULL / (WHITE - BLACK)) * (gain[c] / 4096.0)`, matching
+/// `emulator-xpp`'s `with_absolute_white_balance`.
+pub fn linear_levels_tone_wb(gains: [u16; 3]) -> Box<[Vec<f64>; 3]> {
+    let span = f64::from(xtrans::WHITE - xtrans::BLACK);
+    Box::new(std::array::from_fn(|c| {
+        let factor = f64::from(FULL) / span * (f64::from(gains[c]) / 4096.0);
+        (0..=u16::MAX)
+            .map(|sample| f64::from(sample.saturating_sub(xtrans::BLACK)) * factor)
             .collect()
     }))
 }
@@ -2184,7 +2224,9 @@ mod tests {
             (out[1] - 128, out[2] - 128),
             (2 * (plain[1] - 128), 2 * (plain[2] - 128))
         );
-        // The cross terms: m01 in bits 28..16 of the first word, m10 in bits 28..16 of the second.
+        // The cross terms: m01 (Cr' <- Cb) in bits 28..16 of the first word (0xffd07234),
+        // m10 (Cb' <- Cr) in bits 28..16 of the second word (0xffd07238).
+        // With m = [[0, 0x400], [-0x400, 0]] acting on (Cr, Cb): Cr' = Cb, Cb' = -Cr.
         words.insert(0x5234, 0x0400_0000);
         words.insert(0x5238, 0x1c00_0000);
         let crossed = path(&words);
@@ -2192,7 +2234,19 @@ mod tests {
         let out = crossed.ycbcr(colour);
         assert_eq!(
             (out[1] - 128, out[2] - 128),
-            (plain[2] - 128, -(plain[1] - 128))
+            (-(plain[2] - 128), plain[1] - 128)
+        );
+        // Asymmetric diagonal terms confirm row 0 scales Cr and row 1 scales Cb.
+        words.insert(0x5234, 0x0600);
+        words.insert(0x5238, 0x0200);
+        let asym = path(&words);
+        let out = asym.ycbcr(colour);
+        assert_eq!(
+            (out[1] - 128, out[2] - 128),
+            (
+                ((plain[1] - 128) * 0x200 + 512) >> 10,
+                ((plain[2] - 128) * 0x600 + 512) >> 10,
+            )
         );
         // A zero matrix with the switch set removes the colour (the monochrome films).
         words.insert(0x5234, 0);
@@ -2529,13 +2583,12 @@ mod tests {
         let mut words = stock();
         set_row(&mut words, &[0x0400; 40]);
         let get = |o: u64| words.get(&o).copied().unwrap_or(0);
-        // g = 0x400 (x2): 0x1000 -> (0x1000 * 0x400) >> 11 = 0x800, expanded to x4.
+        // g = 0x400 (x2): 0x1000 -> (0x1000 * 0x400 + 256) >> 9 = 0x2000.
         let doubled = path(&words).with_gain_row(get).ycbcr([0x1000; 3]);
-        let level = 0x800u16 << 2;
-        let byte = i32::from(xtrans::srgb_byte(f64::from(level) / f64::from(0x3fff)));
+        let byte = i32::from(xtrans::srgb_byte(f64::from(0x2000u16) / f64::from(0x3fff)));
         assert_eq!(doubled[0], byte);
         assert_eq!((doubled[1], doubled[2]), (128, 128));
-        // A high row value clamps the 12-bit result to 4095 before expansion.
+        // A high row value clamps to FULL (0x3fff).
         let mut high = stock();
         set_row(&mut high, &[0x7fff; 40]);
         let get_high = |o: u64| high.get(&o).copied().unwrap_or(0);
@@ -3666,7 +3719,9 @@ mod tests {
         let film9_word = |offset: u64| film9_words.get(&offset).copied().unwrap_or(0);
         let line = path(&film9_words).with_extra_colour(film9_word).describe();
         assert!(
-            line.contains("extra colour bank 0 (mode 0, axis 101.4 deg, window 69.7/105.5 deg, amplitude -96/256"),
+            line.contains(
+                "extra colour bank 0 (mode 0, axis 101.4 deg, widths 181/274, amplitude -96/256"
+            ),
             "{line}"
         );
         let film9 = extra_colour_of(&extra_colour_film9()).expect("film-9 enables the stage");
@@ -3681,9 +3736,6 @@ mod tests {
         assert_eq!(film9.slope_b, [0, 0, 0]);
         assert_eq!(film9.gain_b, [256, 256, 256]);
         assert!((film9.axis - 101.38).abs() < 0.01, "axis {}", film9.axis);
-        // v4 (181) is the half width above the axis, v5 (274) the one below it.
-        assert!((film9.half_width(false) - 69.685).abs() < 0.01);
-        assert!((film9.half_width(true) - 105.49).abs() < 0.01);
 
         let film11 = extra_colour_of(&extra_colour_film11()).expect("film-11 enables the stage");
         assert_eq!(film11.mode, 2);
@@ -3768,13 +3820,14 @@ mod tests {
         assert_eq!(on[1], (cb0 * gain).round() as i32 + 128);
         assert_eq!(on[2], (cr0 * gain).round() as i32 + 128);
 
-        // The window is asymmetric: v4 = 181 units (69.7 degrees) above the axis, v5 = 274
-        // units (105.5 degrees) below it. A chroma 78.6 degrees above the axis is outside and
-        // keeps its chroma; one 77.4 degrees below it is inside and is scaled.
-        assert_eq!(film9.gain(0, -10, 0), 1.0);
-        assert_eq!(film9.apply([0, 128 - 10, 128]), [0, 118, 128]);
+        // In the rotated (u, v) half-plane (`u = (502 * cr - 101 * cb) / 512 > 0`),
+        // `(cb, cr) = (-10, 0)` has `u = +1010 / 512 > 0` and `(9, 4)` has `u = +1099 / 512 > 0`,
+        // while `(10, 0)` has `u = -1010 / 512 <= 0` and stays at unity.
+        assert!(film9.gain(0, -10, 0) < 1.0);
+        assert_eq!(film9.gain(0, 10, 0), 1.0);
+        assert_eq!(film9.apply([0, 128 + 10, 128]), [0, 138, 128]);
         let below = film9.gain(0, 9, 4);
-        assert!(below < 1.0 && below > 0.9, "below the axis gain {below}");
+        assert!(below < 1.0 && below > 0.5, "inside half-plane gain {below}");
 
         // Opposite the axis (279 degrees: (cb, cr) = (1, -6)) the window is closed: gain 1.
         let off = film9.apply([40, 128 + 1, 128 - 6]);
@@ -3827,20 +3880,47 @@ mod tests {
     #[test]
     fn the_colour_path_applies_the_extra_colour_stage() {
         let film11 = extra_colour_of(&extra_colour_film11()).expect("stage on");
-        // A pixel at luma 120 (group-A bands are unity for film-11) and |C| = 20 above the
-        // first knot 16 but below 80: gain_b = (319 - 1020 * 20 / 256) / 256 = 0.9349; the
-        // hue must be inside the 41.6 degree window about 131 degrees.
-        let gain = film11.gain(120, -13, 15); // atan2(15, -13) = 130.9 degrees
-        let b = ExtraColour::band(&film11.knots_b, &film11.slope_b, &film11.gain_b, 20.0);
-        assert!(
-            (b - (319.0 - 1020.0 * 20.0 / 256.0) / 256.0).abs() < 1e-12,
-            "B {b}"
-        );
-        assert!(gain > 1.0 && gain < 1.2, "gain {gain}");
+        // Film-11 (ETERNA BLEACH BYPASS): group-A is unity everywhere; group-B keys on
+        // `t = width * |v| / u` (108 * |v| / u), unity for t <= 16, falling to 0 at t = 80.
+        // At `(cb, cr) = (-13, 15)`, `u = (387*15 - 336*(-13))/512 = 19.87`, `v = 0.018`,
+        // so `t ~ 0.1 < 16` -> B = 1.0 -> gain = 1 + 32 / 256 = 1.125.
+        let gain = film11.gain(120, -13, 15);
+        assert!((gain - 1.125).abs() < 1e-12, "on-axis gain {gain}");
         let out = film11.apply([120, 128 - 13, 128 + 15]);
         assert_eq!(out[0], 120);
         assert_eq!(out[1], -((13.0f64 * gain).round() as i32) + 128);
         assert_eq!(out[2], (15.0f64 * gain).round() as i32 + 128);
+        // Farther off the axis (`u > 0`, `t >= 80`): B = 0 -> unity gain.
+        assert_eq!(film11.gain(120, 10, 10), 1.0);
+    }
+
+    #[test]
+    fn tone_wb_gains_parses_the_rifp_words() {
+        let get =
+            |words: &BTreeMap<u64, u32>| tone_wb_gains(|o| words.get(&o).copied().unwrap_or(0));
+        // Absent, partial, or neutral 0x3fff fill returns None.
+        assert_eq!(get(&BTreeMap::new()), None);
+        assert_eq!(get(&BTreeMap::from([(0x4088, 0x11b2_2816)])), None);
+        assert_eq!(
+            get(&BTreeMap::from([(0x4088, 0x11b2_0000), (0x408c, 0x2068)])),
+            None
+        );
+        assert_eq!(
+            get(&BTreeMap::from([(0x4088, 0x3fff_3fff), (0x408c, 0x3fff)])),
+            None
+        );
+        // Traced X-T50 1.32 DSCF0801.RAF words: R=10262 (0x2816), G=4530 (0x11b2), B=8296 (0x2068).
+        let traced = BTreeMap::from([(0x4088, 0x11b2_2816), (0x408c, 0x0000_2068)]);
+        assert_eq!(get(&traced), Some([10262, 4530, 8296]));
+        // Upper 2 bits of each 16-bit half are masked out (14-bit fields).
+        let masked = BTreeMap::from([(0x4088, 0xd1b2_e816), (0x408c, 0xffff_e068)]);
+        assert_eq!(get(&masked), Some([10262, 4530, 8296]));
+        // linear_levels_tone_wb clamps below BLACK to 0 and scales linearly by Q12 gain.
+        let levels = linear_levels_tone_wb([10262, 4530, 8296]);
+        assert_eq!(levels[0][0], 0.0);
+        assert_eq!(levels[1][usize::from(xtrans::BLACK)], 0.0);
+        let expected_g = f64::from(FULL) * (4530.0 / 4096.0);
+        assert!((levels[1][usize::from(xtrans::WHITE)] - expected_g).abs() < 1e-9);
     }
 
     /// The film-1/4 selective-colour block (`0xffd08100..0xffd081a4`, 42 words, offsets from
