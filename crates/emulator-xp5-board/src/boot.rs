@@ -984,49 +984,6 @@ fn stage_handshake(
 }
 
 /// The device a serial port is emulated as when its one wired part is a whole-port output.
-/// The chip-select pad of a display panel the body attaches to `block`.
-fn panel_select(
-    selection: &ResolvedSelection,
-    block: &fujimod_catalog::reference::SocBlock,
-) -> Result<Option<(u8, u8)>, String> {
-    let attachments = selection
-        .body
-        .hardware
-        .iter()
-        .flat_map(|hardware| &hardware.serial_attachments);
-    for attachment in attachments.filter(|attachment| attachment.controller_id == block.id) {
-        let panel = selection.parts.iter().any(|part| {
-            part.id == attachment.part_id
-                && matches!(
-                    &part.model,
-                    fujimod_catalog::reference::PartModel::Peripheral {
-                        interface: fujimod_catalog::assembly::PeripheralPart::DisplayPanelSerial
-                    }
-                )
-        });
-        if !panel {
-            continue;
-        }
-        let select = attachment.select_connection_id.as_ref().ok_or_else(|| {
-            format!(
-                "display panel on {} has no chip-select connection",
-                block.id
-            )
-        })?;
-        let connection = selection
-            .body
-            .connections
-            .iter()
-            .find(|connection| &connection.id == select)
-            .ok_or_else(|| format!("display panel on {}: no connection {select}", block.id))?;
-        let [ConnectionSignal::Gpio { port, pin, .. }] = connection.signals.as_slice() else {
-            return Err(format!("connection {select} is not one GPIO line"));
-        };
-        return Ok(Some((*port, *pin)));
-    }
-    Ok(None)
-}
-
 fn port_device(
     selection: &ResolvedSelection,
     block: &fujimod_catalog::reference::SocBlock,
@@ -1271,17 +1228,6 @@ fn serial_endpoints(
     for attachment in attachments.filter(|attachment| {
         attachment.controller_id == block.id && attachment.select_connection_id.is_some()
     }) {
-        if selection.parts.iter().any(|part| {
-            part.id == attachment.part_id
-                && matches!(
-                    &part.model,
-                    fujimod_catalog::reference::PartModel::Peripheral {
-                        interface: PeripheralPart::DisplayPanelSerial
-                    }
-                )
-        }) {
-            continue;
-        }
         let Some(select_id) = &attachment.select_connection_id else {
             return Err(format!(
                 "serial attachment {} on {} has no chip-select connection",
@@ -2188,13 +2134,6 @@ fn block_window(
                 options.insert("rl78".into(), toml::Value::Table(rl78));
             }
             "pl011"
-        }
-        BlockDevice::Pl022 { source_hz, .. } if panel_select(selection, block)?.is_some() => {
-            let (port, pin) = panel_select(selection, block)?.expect("checked above");
-            options.insert("select_port".into(), integer(u64::from(port)));
-            options.insert("select_pin".into(), integer(u64::from(pin)));
-            options.insert("source_hz".into(), integer(*source_hz));
-            "panel-spi"
         }
         BlockDevice::Pl022 { .. } if port_device(selection, block)?.is_some() => {
             port_device(selection, block)?.expect("checked above")
@@ -3538,6 +3477,49 @@ mod domain_selection_tests {
         for clock_gated in [false, true] {
             assert!(choice(Some(true), RunEngine::Unicorn, clock_gated));
             assert!(!choice(Some(false), RunEngine::Unicorn, clock_gated));
+        }
+    }
+
+    #[test]
+    fn x100vi_displays_share_spi9_from_their_declared_start_levels() {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        const PORT_15: u64 = 0xff90_7000 + 15 * 0x40;
+        const SPI9: u64 = 0xff91_9000;
+        // The serial port is not built without the DMA banks and their register views.
+        const DMA: [u64; 3] = [0xff93_0000, 0xff90_e500, 0xff90_e748];
+        // Select pin, data size and SPI mode, and a command with one data word.
+        const REAR: (u32, u64, [u64; 2]) = (13, 15 | 3 << 6, [0x0101, 0x0202]);
+        const FINDER: (u32, u64, [u64; 2]) = (14, 7, [0x01, 0x02]);
+
+        let resolved = ResolvedConfiguration::bundled("x100vi-131").unwrap();
+        let windows = device_windows(&resolved, &super::catalog_dram(&resolved))
+            .unwrap()
+            .into_iter()
+            .filter(|window| {
+                matches!(window.base, 0xff90_7000 | SPI9) || DMA.contains(&window.base)
+            })
+            .collect::<Vec<_>>();
+        // Either display can come first: the other select must already be high.
+        for order in [[REAR, FINDER, REAR], [FINDER, REAR, FINDER]] {
+            let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph(&windows)).unwrap();
+            let mut host = RecordingHost::default();
+            for (pin, control, words) in order {
+                let mut access = |address, value| {
+                    host.now += 1_000_000;
+                    bus.access(&mut host, 0, 0, address, 4, value)
+                        .unwrap_or_else(|error| panic!("select 15.{pin}: {error}"))
+                };
+                access(SPI9, Some(control));
+                access(SPI9 + 0x10, Some(2));
+                access(SPI9 + 4, Some(2));
+                access(PORT_15, Some(1 << (pin + 16)));
+                for word in words {
+                    access(SPI9 + 8, Some(word));
+                    access(SPI9 + 8, None);
+                }
+                access(PORT_15, Some(1 << (pin + 16) | 1 << pin));
+                access(SPI9 + 4, Some(0));
+            }
         }
     }
 

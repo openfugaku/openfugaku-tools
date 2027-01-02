@@ -5,7 +5,10 @@
   "model": {
     "kind": "peripheral",
     "interface": {
-      "kind": "display-panel-serial"
+      "kind": "serial-command-registers",
+      "bits": 16,
+      "mode": 3,
+      "miso_high": false
     }
   }
 }

@@ -1210,7 +1210,7 @@ mod tests {
 
     #[test]
     fn bodies_with_an_eye_control_declare_its_two_poses() {
-        for firmware in ["xe5-112", "xh2s-730", "xs20-330", "xt5-432"] {
+        for firmware in ["xe5-112", "xh2s-730", "xs20-330", "xt5-432", "x100vi-131"] {
             let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
             let controls = resolved.reference.physical_controls.as_ref().unwrap();
             let positions = controls["controls"]["eye_sensor"]["positions"]

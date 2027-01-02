@@ -1,7 +1,7 @@
 //! Pure XP5 device construction. Firmware transport, CPU execution and host
 //! output publication are supplied by the application, outside these models.
 use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
-use fujimod_emulator_xp5_display::{display, panel_clock, panel_serial};
+use fujimod_emulator_xp5_display::{display, panel_clock};
 use fujimod_emulator_xp5_imaging::serial_sink;
 use fujimod_emulator_xp5_io::{
     adc, connection_status, discarded_read, gates, gpio, hdmi_transmitter, mailbox,
@@ -682,38 +682,6 @@ fn register_with_resources(
         "jpeg-encoder" => jpeg::register(bus, window)?,
         "jpeg-decoder" => jpeg::register_decoder(bus, window)?,
         "xp5-codec" => codec::register(bus, window)?,
-        "panel-spi" => {
-            if window.base != 0xff919000 || window.size != 0x1000 {
-                return Err("invalid SPI9 panel window".into());
-            }
-            bus.register(
-                window.base,
-                window.size,
-                Box::new(panel_serial::PanelSerial::new(
-                    resources.pins.clone(),
-                    (
-                        window
-                            .options
-                            .get("select_port")
-                            .and_then(toml::Value::as_integer)
-                            .and_then(|n| usize::try_from(n).ok())
-                            .ok_or("panel SPI requires select_port")?,
-                        window
-                            .options
-                            .get("select_pin")
-                            .and_then(toml::Value::as_integer)
-                            .and_then(|n| usize::try_from(n).ok())
-                            .ok_or("panel SPI requires select_pin")?,
-                    ),
-                    window
-                        .options
-                        .get("source_hz")
-                        .and_then(toml::Value::as_integer)
-                        .and_then(|n| u64::try_from(n).ok())
-                        .ok_or("panel SPI requires source_hz")?,
-                )?),
-            )?;
-        }
         "panel-pll" => {
             let options: panel_clock::Options = toml::Value::Table(window.options.clone())
                 .try_into()
@@ -1203,7 +1171,7 @@ pub fn register_all(
         .filter(|w| {
             matches!(
                 w.kind.as_str(),
-                "gpio" | "gpio-port3" | "panel-spi" | "focus-actuator" | "imaging-serial-sink"
+                "gpio" | "gpio-port3" | "focus-actuator" | "imaging-serial-sink"
             )
         })
         .map(|w| bus.at(w.base))

@@ -745,8 +745,6 @@ pub enum PeripheralPart {
         /// Displacement (raw counts) per PWM count of drive, per axis.
         drive_gain: [i32; 3],
     },
-    /// Display panel programmed over a chip-selected serial port.
-    DisplayPanelSerial,
     /// HDMI output connector of the body, driven by the processor's HDMI transmitter. A sink
     /// plugged into it (a run input) drives hot plug and answers EDID and SCDC reads over DDC;
     /// a body without this part has no sink to present.

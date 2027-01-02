@@ -4,7 +4,6 @@ pub mod lz;
 #[cfg(test)]
 mod lz_osd_tests;
 pub mod panel_clock;
-pub mod panel_serial;
 pub mod renderer;
 
 #[cfg(test)]

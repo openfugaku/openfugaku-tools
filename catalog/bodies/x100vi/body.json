@@ -42,6 +42,10 @@
             {
               "port": 12,
               "levels": 256
+            },
+            {
+              "port": 15,
+              "levels": 24576
             }
           ],
           "pins": [
@@ -221,6 +225,12 @@
         "controller_id": "spi9",
         "connection_id": "display-bus",
         "select_connection_id": "display-select"
+      },
+      {
+        "part_id": "serial-command-8",
+        "controller_id": "spi9",
+        "connection_id": "finder-display-bus",
+        "select_connection_id": "finder-display-select"
       }
     ],
     "gpio_feedback": [
@@ -486,6 +496,35 @@
       "kind": "display"
     },
     {
+      "id": "finder-display-bus",
+      "kind": "display"
+    },
+    {
+      "id": "finder-display-select",
+      "kind": "display",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 14,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "x100vi-131"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "x100vi-131",
+            "address": 27150616,
+            "space": "data"
+          }
+        ]
+      }
+    },
+    {
       "id": "sd-card-detect",
       "kind": "sd-card",
       "signals": [
@@ -509,6 +548,46 @@
           }
         ]
       }
+    },
+    {
+      "id": "proximity-sensor-bus",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c1",
+          "channel": 0,
+          "address": 57
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 122
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "x100vi-131"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "x100vi-131",
+            "address": 21792136,
+            "space": "code"
+          },
+          {
+            "firmware_id": "x100vi-131",
+            "address": 27156576,
+            "space": "data"
+          },
+          {
+            "firmware_id": "x100vi-131",
+            "address": 27165616,
+            "space": "data"
+          }
+        ]
+      }
     }
   ],
   "parts": [
@@ -526,6 +605,7 @@
     "control-bus-device-66",
     "control-bus-device-68",
     "x100vi-display-panel",
+    "serial-command-8",
     "x-trans-5-hr-image-sensor",
     "x100vi-stabilizer-stage"
   ],

@@ -348,7 +348,7 @@ function range(m: string, w: number, h: number) {
       pro ? 12.7 : 10.85,
       pro || modern || e4 || m === 'X-E5',
       m !== 'X-Pro1',
-      m === 'X-E5',
+      m === 'X-E5' || m === 'X100VI',
     );
   if (m === 'X100' || m === 'X100S') {
     const s = m === 'X100S';

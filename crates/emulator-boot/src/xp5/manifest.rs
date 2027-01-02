@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn proximity_sensor_raises_its_body_interrupt() {
-        for firmware in ["xe5-112", "xh2s-730", "xs20-330", "xt5-432"] {
+        for firmware in ["xe5-112", "xh2s-730", "xs20-330", "xt5-432", "x100vi-131"] {
             let windows = windows(firmware);
             let bus = windows
                 .iter()

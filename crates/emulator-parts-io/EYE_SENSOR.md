@@ -73,8 +73,8 @@ that never sets the control, and the result is recorded with the change.
 | Body                                 | Bus target | Interrupt | `eye_sensor` control |
 | ------------------------------------ | ---------- | --------- | -------------------- |
 | X-H2S, X-S20, X-T5                   | `0x39`     | line 122  | yes                  |
-| X-E5                                 | `0x39`     | line 122  | yes                  |
-| X100VI, X-H2, X-T50                  | `0x39`     | not wired | no                   |
+| X-E5, X100VI                         | `0x39`     | line 122  | yes                  |
+| X-H2, X-T50                          | `0x39`     | not wired | no                   |
 | GFX100 II, GFX100RF, X-M5, X-T30 III | none       | not wired | no                   |
 
 Adding a body that has the bus target takes two catalog entries and a drawing.
