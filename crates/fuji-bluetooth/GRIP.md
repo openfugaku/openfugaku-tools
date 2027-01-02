@@ -48,8 +48,9 @@ Bluetooth APIs, background tasks, environment reads or new dependencies.
 
 The session permits one action at a time; focus may transition to shutter without
 release. Other action changes require release. Encodings are `00 00 XX`: released
-00, focus 10, shutter 30, movie 40, tele fast/slow 01/03, wide fast/slow 04/0C.
-These are hexadecimal bytes. No camera power, activity, vitals or recording-state
+00, focus 10, shutter 30, movie 40, tele slow/fast 01/03, wide slow/fast 04/0C,
+lock 80. These are hexadecimal bytes. While lock is held the camera ignores the
+other buttons. Movie starts recording even with the body switch on STILL. No camera power, activity, vitals or recording-state
 interpretation is inferred from this accessory protocol. An adapter that stops
 scheduling cannot guarantee the software hold limit; hardware/application
 watchdogs and disconnection policy remain its responsibility.
@@ -62,6 +63,24 @@ Protocol facts were independently implemented from
 - [README protocol table and reported hardware test](https://github.com/bruuno-studio/cyd-fuji-power-zoom/blob/3ff0dfb39a5dc040b52b8485e64bbefc26c6921b/README.md#verified-fujifilm-tg-bt1-ble-protocol): X-S20 with XF18–120mm F4 PZ. Broader compatibility is not established here.
 - [GATT server and security setup](https://github.com/bruuno-studio/cyd-fuji-power-zoom/blob/3ff0dfb39a5dc040b52b8485e64bbefc26c6921b/src/fuji_tgbt1_ble.cpp#L155-L195).
 - [Button encoding](https://github.com/bruuno-studio/cyd-fuji-power-zoom/blob/3ff0dfb39a5dc040b52b8485e64bbefc26c6921b/src/fuji_tgbt1_ble.cpp#L380-L394), [notification packet](https://github.com/bruuno-studio/cyd-fuji-power-zoom/blob/3ff0dfb39a5dc040b52b8485e64bbefc26c6921b/src/fuji_tgbt1_ble.cpp#L642-L645), and [CONTROL handler](https://github.com/bruuno-studio/cyd-fuji-power-zoom/blob/3ff0dfb39a5dc040b52b8485e64bbefc26c6921b/src/fuji_tgbt1_ble.cpp#L770-L816).
+
+Lock and the movie behavior come from
+[captures of a JJC BTR-F1 and tests on an X-T5 4.31](https://github.com/openfugaku/openfugaku-tools/issues/1947).
+
+The zoom speeds were timed on the same camera with an XF18-120mm F4 PZ and its
+zoom speed set to 8, reading the lens position (`D170`) over USB. Positions run
+from 1 (wide) to 40 (tele).
+
+| Byte | Travel  | Time   |
+| ---- | ------- | ------ |
+| `01` | 2 to 40 | 26.8 s |
+| `03` | 2 to 40 | 9.4 s  |
+| `04` | 39 to 1 | 27.0 s |
+| `0C` | 39 to 1 | 9.6 s  |
+
+**Start encryption from the camera only.** On an X-T5 4.31, an accessory that
+started it at the same moment could hang pairing, and in a few cases the body
+stopped responding until its battery was removed.
 
 The reference README describes duplicated 01/02 writes, but its handler accepts
 02 directly; this implementation likewise does not invent a required message
