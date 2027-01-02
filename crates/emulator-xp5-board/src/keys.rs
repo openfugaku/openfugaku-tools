@@ -19,6 +19,9 @@ pub enum Key {
     /// Fn (function) dial turns.
     FnDialPlus,
     FnDialMinus,
+    /// Lens control ring turns.
+    ControlRingPlus,
+    ControlRingMinus,
     /// Delete button (X-T5 scanner debug name DRIVE).
     Delete,
     /// View-mode button.
@@ -79,6 +82,8 @@ impl Key {
             "FRONT-" => Ok(Self::FrontMinus),
             "FN_DIAL+" => Ok(Self::FnDialPlus),
             "FN_DIAL-" => Ok(Self::FnDialMinus),
+            "CRING+" => Ok(Self::ControlRingPlus),
+            "CRING-" => Ok(Self::ControlRingMinus),
             "DELETE" | "DRIVE" => Ok(Self::Delete),
             "VIEW" | "VIEW_MODE" => Ok(Self::ViewMode),
             "FN1" => Ok(Self::Fn1),
@@ -119,6 +124,8 @@ impl Key {
                 | Self::FrontMinus
                 | Self::FnDialPlus
                 | Self::FnDialMinus
+                | Self::ControlRingPlus
+                | Self::ControlRingMinus
         )
     }
 }

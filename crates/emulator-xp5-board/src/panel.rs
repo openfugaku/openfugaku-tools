@@ -34,6 +34,7 @@ pub struct Nodes {
     pub rear_dial: Option<String>,
     pub front_dial: Option<String>,
     pub fn_dial: Option<String>,
+    pub control_ring: Option<String>,
 }
 
 /// Catalog identities and labels of the body's controls.
@@ -54,6 +55,7 @@ pub struct Names {
     pub rear_dial: Option<(String, String)>,
     pub front_dial: Option<(String, String)>,
     pub fn_dial: Option<(String, String)>,
+    pub control_ring: Option<(String, String)>,
 }
 
 /// A ring control whose positions set the mounted lens's aperture ring.
@@ -724,6 +726,13 @@ pub fn compile(
     if let Some(dial) = &options.fn_dial {
         rotary(&names.fn_dial, nodes.fn_dial.as_ref(), dial.edges_per_step)?;
     }
+    if let Some(ring) = &options.control_ring {
+        rotary(
+            &names.control_ring,
+            nodes.control_ring.as_ref(),
+            ring.edges_per_step,
+        )?;
+    }
     if let Some(((id, label), (node, width, height))) = &names.touch_screen {
         catalog.push(ControlInput {
             id: id.clone(),
@@ -835,6 +844,10 @@ pub fn connect(
             .fn_dial
             .is_some()
             .then(|| crate::boot::FN_DIAL_NODE.to_owned()),
+        control_ring: options
+            .control_ring
+            .is_some()
+            .then(|| crate::boot::CONTROL_RING_NODE.to_owned()),
     };
     let samples = session.adc_samples(&adc)?;
     let spi = session.node(&nodes.power.0)?;
@@ -889,6 +902,7 @@ mod tests {
             rear_dial: None,
             front_dial: Some("front-dial".into()),
             fn_dial: None,
+            control_ring: None,
         };
         compile(
             &options,
@@ -931,6 +945,7 @@ mod tests {
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
             fn_dial: None,
+            control_ring: None,
         };
         compile(
             &options,
@@ -1179,6 +1194,7 @@ mod tests {
             rear_dial: None,
             front_dial: None,
             fn_dial: None,
+            control_ring: None,
         };
         // The body's power-on samples: mode dial at its stock position, film dial at PROVIA.
         let idle = Idle {
@@ -1232,6 +1248,7 @@ mod tests {
                 rear_dial: None,
                 front_dial: None,
                 fn_dial: None,
+                control_ring: None,
             };
             let panel = compile(
                 &options,
@@ -1333,6 +1350,7 @@ mod tests {
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
             fn_dial: None,
+            control_ring: None,
         };
         let panel = compile(
             &options,
@@ -1458,6 +1476,7 @@ mod tests {
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
             fn_dial: Some("fn-dial".into()),
+            control_ring: None,
         };
         let panel = compile(
             &options,
@@ -1537,6 +1556,7 @@ mod tests {
             rear_dial: None,
             front_dial: None,
             fn_dial: None,
+            control_ring: None,
         };
         let idle = Idle {
             adc: &adc,
@@ -1592,6 +1612,7 @@ mod tests {
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
             fn_dial: None,
+            control_ring: Some("control-ring".into()),
         };
         let panel = compile(
             &options,
@@ -1680,6 +1701,16 @@ mod tests {
             pin: Pin { port: 0, pin: 14 },
             high: false
         }));
+        assert!(
+            panel
+                .confirmation
+                .interfaces
+                .iter()
+                .any(|interface| matches!(
+                    interface,
+                    Interface::Rotary { id, edges_per_step: 4, .. } if id == "control_ring"
+                ))
+        );
         let dials: Vec<_> = panel
             .confirmation
             .interfaces
@@ -1693,7 +1724,8 @@ mod tests {
             dials,
             [
                 ("rear_command_dial", "rear-dial"),
-                ("front_command_dial", "front-dial")
+                ("front_command_dial", "front-dial"),
+                ("control_ring", "control-ring")
             ]
         );
     }
@@ -1710,6 +1742,7 @@ mod tests {
             rear_dial: None,
             front_dial: Some("front-dial".into()),
             fn_dial: None,
+            control_ring: None,
         };
         let panel = compile(
             &options,

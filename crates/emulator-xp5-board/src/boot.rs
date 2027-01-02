@@ -2804,17 +2804,19 @@ impl fujimod_emulator_devices::parts::pins::Pins for DialPads {
     }
 }
 
-/// Session node names of the command dials' encoders.
+/// Session node names of the dials' and the control ring's encoders.
 pub const REAR_DIAL_NODE: &str = "rear-dial";
 pub const FRONT_DIAL_NODE: &str = "front-dial";
 pub const FN_DIAL_NODE: &str = "fn-dial";
+pub const CONTROL_RING_NODE: &str = "control-ring";
 
-/// The encoders of a body's quadrature command and Fn dials.
+/// The encoders of a body's quadrature command and Fn dials and its control ring.
 #[derive(Default)]
 pub struct Dials {
     pub rear: Option<fujimod_emulator_parts_controls::encoder::Options>,
     pub front: Option<fujimod_emulator_parts_controls::encoder::Options>,
     pub function: Option<fujimod_emulator_parts_controls::encoder::Options>,
+    pub control_ring: Option<fujimod_emulator_parts_controls::encoder::Options>,
 }
 
 pub fn assemble_devices(
@@ -2865,6 +2867,7 @@ fn assemble_devices_with_domains(
         (REAR_DIAL_NODE, dials.rear),
         (FRONT_DIAL_NODE, dials.front),
         (FN_DIAL_NODE, dials.function),
+        (CONTROL_RING_NODE, dials.control_ring),
     ] {
         let Some(options) = options else { continue };
         let (outputs, sources) = match &options.outputs {

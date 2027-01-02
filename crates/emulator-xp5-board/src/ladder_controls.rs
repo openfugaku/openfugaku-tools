@@ -109,6 +109,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         rear_dial: None,
         front_dial: None,
         fn_dial: None,
+        control_ring: None,
         gpio_keys: Vec::new(),
         coupled_contacts: Vec::new(),
     };
@@ -1398,6 +1399,23 @@ direction. Both pads idle low.",
         "Scanner codes 0x82/0x83 (UI 0x46/0x47) read GPIO 5.8 and 13.5; cfg3805 bit 2 sets the \
 direction. Both pads idle low.",
     ));
+    // Of the four changes in one cycle, transition table 0x1cb9618 reports three: 0 to 1, 1 to 3
+    // and 3 to 2 are CRING+, the reverse CRING-, and between 2 and 0 it reports nothing. The ring
+    // has no detents, so a step turns a whole cycle and always reports the same three. The
+    // scanner reads the pads about every 1.5 ms: with 2 ms between changes it missed up to 2 of
+    // 12 counts, with 4 ms none.
+    options.control_ring = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Gpio {
+            pins: [Pin { port: 1, pin: 0 }, Pin { port: 1, pin: 1 }],
+        },
+        rest_phase: 3,
+        edge_period_ms: 4,
+        edges_per_step: 4,
+        basis: "Scanner codes 0x85/0x86 (UI 0x200e/0x200f, CRING+/CRING-) use descriptor 0x1cb95b0; \
+sampler 0x14e0534 reads phase = level(1.0) << 1 | level(1.1). Stock 1.31 counted 3 CRING+ for a step \
+up and 3 CRING- for a step down. Rest is phase 3 because the emulator's undriven pads read high."
+            .into(),
+    });
     // Command-dial presses: scanner ids 0x81 (callback 0x14dc8ac) and 0x7a (callback
     // 0x14dc8e4) read GPIO 0.13 and 0.14 through 0x146c808 and report pressed on a low level.
     options.gpio_keys = vec![
@@ -2214,6 +2232,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         rear_dial: dial("rear_command_dial")?,
         front_dial: dial("front_command_dial")?,
         fn_dial: dial("fn_dial")?,
+        control_ring: dial("control_ring")?,
     })
 }
 
@@ -2447,6 +2466,19 @@ mod tests {
             Some(ladders::CommandDial::Quadrature(_))
         ));
         assert!(options.front_dial.is_some());
+        let ring = options.control_ring.as_ref().unwrap();
+        assert_eq!(
+            ring.outputs,
+            ladders::QuadratureOutputs::Gpio {
+                pins: [Pin { port: 1, pin: 0 }, Pin { port: 1, pin: 1 }]
+            }
+        );
+        // A step is one whole cycle, so every step reports the same three counts.
+        // The scanner misses counts with 2 ms between changes.
+        assert_eq!(
+            (ring.rest_phase, ring.edges_per_step, ring.edge_period_ms),
+            (3, 4, 4)
+        );
         let gpio_pin = |key: Key| {
             options
                 .gpio_keys

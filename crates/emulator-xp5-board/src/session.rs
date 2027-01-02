@@ -78,6 +78,8 @@ impl PanelInputs {
             (Key::FrontMinus, true) => rotary(&self.names.front_dial, -1)?,
             (Key::FnDialPlus, true) => rotary(&self.names.fn_dial, 1)?,
             (Key::FnDialMinus, true) => rotary(&self.names.fn_dial, -1)?,
+            (Key::ControlRingPlus, true) => rotary(&self.names.control_ring, 1)?,
+            (Key::ControlRingMinus, true) => rotary(&self.names.control_ring, -1)?,
             (Key::ShutterHalf, true) => Scheduled::Press {
                 id: shutter()?,
                 stage: Some("half".into()),
@@ -413,5 +415,33 @@ impl Inputs {
             .lock()
             .map_err(|_| "XP5 GPIO pins poisoned")?
             .word(port))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+
+    #[test]
+    fn x100vi_control_ring_keys_turn_one_step_each_way() {
+        let resolved = ResolvedConfiguration::bundled("x100vi-131").unwrap();
+        let panel = PanelInputs {
+            options: crate::ladder_controls::ladders(&resolved).unwrap().unwrap(),
+            names: crate::ladder_controls::panel_names(&resolved).unwrap(),
+            ticks_per_second: 1_000_000_000,
+        };
+        for (name, steps) in [("CRING+", 1), ("CRING-", -1)] {
+            let key = Key::parse(name).unwrap();
+            assert_eq!(
+                panel.input(key, true).unwrap(),
+                Some(Scheduled::Rotate {
+                    id: "control_ring".into(),
+                    steps
+                }),
+                "{name}"
+            );
+            assert_eq!(panel.input(key, false).unwrap(), None, "{name} release");
+        }
     }
 }

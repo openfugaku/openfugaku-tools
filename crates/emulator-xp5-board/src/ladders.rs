@@ -324,6 +324,9 @@ pub struct Options {
     /// The Fn (function) dial, on bodies that have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fn_dial: Option<QuadratureDial>,
+    /// The lens control ring, on fixed-lens bodies that have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_ring: Option<QuadratureDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpio_keys: Vec<GpioKey>,
     /// Latched two-position switches read on one GPIO pad.
@@ -697,6 +700,7 @@ impl Options {
             },
             self.front_dial.as_ref(),
             self.fn_dial.as_ref(),
+            self.control_ring.as_ref(),
         ];
         channels.extend(
             self.ladders

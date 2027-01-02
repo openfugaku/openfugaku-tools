@@ -1512,6 +1512,9 @@ pub(crate) fn open_from(
         function: options
             .and_then(|options| options.fn_dial.as_ref())
             .map(encoder),
+        control_ring: options
+            .and_then(|options| options.control_ring.as_ref())
+            .map(encoder),
     };
     let (mut session, mut inputs) = xp5_boot::open(xp5_boot::OpenOptions {
         definition,

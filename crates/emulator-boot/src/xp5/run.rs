@@ -1338,6 +1338,8 @@ mod tests {
             ("FRONT-", Key::FrontMinus),
             ("FN_DIAL+", Key::FnDialPlus),
             ("FN_DIAL-", Key::FnDialMinus),
+            ("CRING+", Key::ControlRingPlus),
+            ("CRING-", Key::ControlRingMinus),
         ] {
             assert_eq!(Key::parse(name), Ok(key), "{name}");
         }
