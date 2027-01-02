@@ -102,7 +102,10 @@ pub struct CameraDescription {
     /// catalogs are binary files beside it. Omitted, the mount is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lens: Option<String>,
-    /// Scheduler engine: `unicorn` or `hypervisor`. Omitted, the run's engine.
+    /// Scheduler engine: `unicorn` or `hypervisor`. Omitted, the engine a
+    /// restored snapshot was saved on, else the run's; an `exact` open of a run
+    /// on `hypervisor` takes `unicorn`, while the command line's `boot` keeps
+    /// `hypervisor`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     /// CPU execution policy. Omitted, `exact`.

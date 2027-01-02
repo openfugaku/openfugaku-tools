@@ -37,9 +37,10 @@ or an X-Processor 5 camera whose user profile is not located, may start before
 its first instruction. A matching boot cache or an explicit
 checkpoint file can restore a previously running session. `boot_cache: false` boots
 from scratch and saves nothing. On ARM64 and x86-64 macOS and Linux, exact
-EXR II, XP4, and X-Processor Pro boots use Dynarmic by default. The open report
-includes the selected CPU backend. Named checkpoints reopen with their saved
-backend.
+EXR II, XP4, and X-Processor Pro boots use Dynarmic by default. Exact
+X-Processor 5 opens use the Unicorn engine unless `engine` names another. The
+open report includes the selected engine and CPU backend. Named checkpoints
+reopen with their saved engine and backend.
 
 To SD boot an X70 1.10 from its current release card:
 

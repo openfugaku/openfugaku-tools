@@ -550,7 +550,11 @@ class Board:
         user profile is not located, the board is returned before its first
         instruction with the boot controls held: run it and call
         `release_holds` to finish the boot. `snapshot` restores a checkpoint
-        file instead of booting. `data_cache_checked` lists physical RAM
+        file instead of booting. `execution_policy` is `exact` when omitted,
+        and an exact X-Processor 5 open that names no `engine` runs on Unicorn.
+        The engine is chosen at opening: to run on Hypervisor, open with
+        `interactive`; `set_execution_policy` later does not change it.
+        `data_cache_checked` lists physical RAM
         ranges (`{"address": ..., "size": ...}`) the processors' data-cache
         model follows, so a stale or dirty line read through the uncached
         alias is refused; it is slow, uses the Unicorn backend and never the

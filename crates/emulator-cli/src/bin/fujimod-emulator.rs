@@ -409,6 +409,8 @@ struct Boot {
     resolved: ResolvedConfiguration,
     files: Files,
     camera: CameraDescription,
+    /// The engine the camera names.
+    engine: Option<emulator::RunEngine>,
     cards: emulator::Cards,
     settings: BTreeMap<String, String>,
     clock_seconds_2000: Option<u32>,
@@ -928,6 +930,7 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         actions: Actions::from_list(&actions.0)?,
         actions_base,
         camera: camera.clone(),
+        engine: request.engine,
         cards: request.cards,
         settings: request.settings,
         clock_seconds_2000: request.clock_seconds_2000,
@@ -1250,6 +1253,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     let run = xp5::Run {
         handover_cache,
         configuration: boot_options.resolved.clone(),
+        engine: boot_options.engine,
         load_snapshot: boot_options.path(&run_options.load_snapshot),
         save_snapshot: boot_options.path(&run_options.save_snapshot),
         manifest: boot_options.path(&run_options.manifest),

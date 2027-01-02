@@ -4,6 +4,7 @@ use super::{RunFacts, Startup};
 use crate::host::{parse_gpio, parse_number, parse_stub, parse_timed_poke};
 use crate::mod_loader;
 use crate::post_mortem::{parse_dumps, parse_ranges};
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{Board, WatchEntries};
 use fujimod_emulator_cpu::ExecutionPolicy;
@@ -136,6 +137,9 @@ pub type UsbClient = std::sync::mpsc::Receiver<(UsbRequest, std::sync::mpsc::Sen
 /// One XP5 boot: the run configuration plus the caller's input files.
 pub struct Run {
     pub configuration: ResolvedConfiguration,
+    /// The engine the caller named, which `configuration` already runs on.
+    /// `None` runs a loaded snapshot on the engine it was saved on.
+    pub engine: Option<RunEngine>,
     pub load_snapshot: Option<PathBuf>,
     /// Reuse the checkpoint at the end of the EL3 stages when configured.
     pub handover_cache: Option<super::HandoverCache>,
@@ -217,6 +221,7 @@ impl Run {
     ) -> Self {
         Self {
             configuration,
+            engine: None,
             load_snapshot: None,
             handover_cache: None,
             save_snapshot: None,
@@ -352,6 +357,7 @@ impl RunHost {
         let wall_start = Instant::now();
         let Run {
             mut configuration,
+            engine,
             load_snapshot,
             handover_cache,
             save_snapshot,
@@ -493,6 +499,9 @@ impl RunHost {
             .transpose()?;
         if let Some(snapshot) = &snapshot {
             request.execution_policy = snapshot.execution_policy()?;
+            if let Some(engine) = snapshot.engine(engine)? {
+                configuration.override_engine(engine)?;
+            }
         }
         if let Some(snapshot) = &snapshot
             && configuration

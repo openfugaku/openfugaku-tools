@@ -249,7 +249,8 @@ pub struct Request {
     /// Its storage cards.
     pub cards: Cards,
     pub policy: ExecutionPolicy,
-    /// Scheduler engine override; the run configuration's engine otherwise.
+    /// Scheduler engine override. `None`: the run configuration's engine, except
+    /// that an open under the exact policy takes Unicorn over Hypervisor.
     pub engine: Option<RunEngine>,
     /// CPU backend override, including a backend taken from a saved boot.
     pub cpu_backend: Option<RunCpuBackend>,
@@ -344,6 +345,16 @@ impl Request {
             lens: None,
             kept: KeptMedia::default(),
         }
+    }
+
+    /// Take from a snapshot the choices its session needs: the CPU backend,
+    /// the execution policy and the engine, refusing an engine named here that
+    /// the snapshot cannot restore on.
+    pub fn adopt_snapshot(&mut self, snapshot: &boot::SnapshotFile) -> Result<(), String> {
+        self.cpu_backend = Some(snapshot.cpu_backend()?);
+        self.policy = snapshot.execution_policy()?;
+        self.engine = snapshot.engine(self.engine)?;
+        Ok(())
     }
 }
 
@@ -713,6 +724,10 @@ impl BootHolds {
 /// firmware the body and choice select, its canonical run configuration with
 /// the request's choices applied, and the processor's startup path. Every
 /// refusal names the gap that stops the request.
+///
+/// The plan keeps the run configuration's engine. [`open`] and
+/// [`open_unbooted`] take Unicorn over Hypervisor for an exact request that
+/// names no engine.
 pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
     fujimod_emulator_exr2_board::register_board_builder();
     fujimod_emulator_models::register();
@@ -942,7 +957,7 @@ fn check_cards(
 /// `run_to_rec` false builds it and applies its boot holds instead, as does a
 /// firmware whose REC the open cannot observe ([`Plan::rec_unobserved`]).
 pub fn open(library: &Library, state: &StateDir, request: Request) -> Result<Opened, OpenError> {
-    let plan = plan(library, &request)?;
+    let plan = opening_plan(library, &request)?;
     let first = request.cards.first();
     if !first.present && matches!(request.start, Start::Held { .. }) {
         return Err(OpenError::at(
@@ -990,6 +1005,24 @@ fn open_booted(library: &Library, request: Request, plan: Plan) -> Result<Opened
     let mut opened = construct(library, request, plan)?;
     boot_camera(&mut opened)?;
     Ok(opened)
+}
+
+/// The plan an open builds its camera from: `plan`, with Unicorn in place of
+/// Hypervisor for an exact run whose request names no engine. Hypervisor keeps
+/// exact instruction boundaries by stepping one instruction at a time, too
+/// slowly to boot a camera.
+fn opening_plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
+    let mut plan = plan(library, request)?;
+    let configured = plan.resolved.configuration.execution.as_ref();
+    if request.engine.is_none()
+        && request.policy == ExecutionPolicy::Exact
+        && configured.is_some_and(|execution| execution.engine == RunEngine::Hypervisor)
+    {
+        plan.resolved
+            .override_engine(RunEngine::Unicorn)
+            .map_err(|detail| OpenError::at(Stage::BootRom, detail))?;
+    }
+    Ok(plan)
 }
 
 /// The controls a start holds from power-on and whether its USB cable is
@@ -1148,7 +1181,7 @@ fn boot_camera(opened: &mut Opened) -> Result<(), OpenError> {
 pub fn open_unbooted(library: &Library, request: Request) -> Result<Opened, OpenError> {
     let plan = Plan {
         rec_unobserved: None,
-        ..plan(library, &request)?
+        ..opening_plan(library, &request)?
     };
     construct(library, request, plan)
 }
@@ -1745,6 +1778,32 @@ mod tests {
         assert_eq!(named_rom(RomRead::Skip, Some(file), "fw").unwrap(), None);
         let refused = named_rom(RomRead::Required, None, "fw").unwrap_err();
         assert!(refused.detail.contains("name its file"), "{refused:?}");
+    }
+    #[test]
+    fn an_exact_open_takes_unicorn_over_hypervisor_unless_the_request_names_an_engine() {
+        let library = Library::without_directory().unwrap();
+        for (id, body) in [("xm5-130", "xm5"), ("xt5-431", "xt5"), ("xh2s-730", "xh2s")] {
+            let mut request = Request::new(body, FirmwareChoice::Named(id.into()));
+            let engine = |plan: Result<Plan, OpenError>| {
+                let execution = plan.ok().unwrap().resolved.configuration.execution;
+                execution.unwrap().engine
+            };
+            assert_eq!(request.policy, ExecutionPolicy::Exact);
+            assert_eq!(engine(opening_plan(&library, &request)), RunEngine::Unicorn);
+            // Callers that run the plan themselves keep the configured engine.
+            assert_eq!(engine(plan(&library, &request)), RunEngine::Hypervisor);
+            request.engine = Some(RunEngine::Hypervisor);
+            assert_eq!(
+                engine(opening_plan(&library, &request)),
+                RunEngine::Hypervisor
+            );
+            request.engine = None;
+            request.policy = ExecutionPolicy::Interactive;
+            assert_eq!(
+                engine(opening_plan(&library, &request)),
+                RunEngine::Hypervisor
+            );
+        }
     }
     #[test]
     fn a_held_start_plugs_the_usb_cable_only_when_its_combination_says_so() {

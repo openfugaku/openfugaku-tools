@@ -352,6 +352,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                 .inspect_err(|error| log_session(format!("session: {error}")));
             }
             let run = fujimod_emulator_boot::xp5::Run {
+                engine: request.engine,
                 load_snapshot: request.load_snapshot,
                 boot_rom: request
                     .boot_rom
@@ -564,11 +565,10 @@ fn open_from_setup(path: &Path) -> Result<(LaunchedCamera, Running), String> {
     let state = StateDir::from_env();
     serve_on_session_thread(move || match snapshot {
         // As the camera MCP server restores one: the snapshot names its own
-        // CPU backend and execution policy, and replaces the booted state.
+        // CPU backend, engine and execution policy, and replaces the booted state.
         Some(snapshot) => {
             let snapshot = fujimod_emulator_boot::SnapshotFile::read(&snapshot)?;
-            request.camera.cpu_backend = Some(snapshot.cpu_backend()?);
-            request.camera.policy = snapshot.execution_policy()?;
+            request.camera.adopt_snapshot(&snapshot)?;
             let mut opened = camera::open_unbooted(&library, &state, request)
                 .map_err(|error| error.to_string())?;
             snapshot.restore(&mut opened.camera.camera.session)?;

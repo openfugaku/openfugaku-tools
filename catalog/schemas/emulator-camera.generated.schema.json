@@ -385,7 +385,7 @@
       ]
     },
     "engine": {
-      "description": "Scheduler engine: `unicorn` or `hypervisor`. Omitted, the run's engine.",
+      "description": "Scheduler engine: `unicorn` or `hypervisor`. Omitted, the engine a\nrestored snapshot was saved on, else the run's; an `exact` open of a run\non `hypervisor` takes `unicorn`, while the command line's `boot` keeps\n`hypervisor`.",
       "type": [
         "string",
         "null"

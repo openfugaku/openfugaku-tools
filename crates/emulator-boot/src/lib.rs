@@ -36,7 +36,8 @@ pub use firmware_file::FirmwareFile;
 use fujimod_catalog::reference::{DurableMedium, PartModel, PowerSupplyBinding};
 use fujimod_catalog_assets::Content;
 use fujimod_catalog_configuration::{
-    Exr2RunInputs, RunCpuBackend, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
+    Exr2RunInputs, RunCpuBackend, RunEngine, RunExecution, RunInputs, RunPurpose, RunScene,
+    RunStart,
 };
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{
@@ -1639,6 +1640,15 @@ impl SnapshotFile {
         })
     }
 
+    /// The scheduler engine a session must run on to restore this snapshot,
+    /// given the one its caller `named`, if any. An XP5 snapshot restores only
+    /// on the engine it was saved on, so naming another is refused.
+    pub fn engine(&self, named: Option<RunEngine>) -> Result<Option<RunEngine>, String> {
+        fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
+            .and_then(|definition| restoring_engine(&definition, named))
+            .map_err(|error| format!("{}: {error}", self.path.display()))
+    }
+
     pub fn execution_policy(&self) -> Result<fujimod_emulator_cpu::ExecutionPolicy, String> {
         fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
             .and_then(|_| {
@@ -1654,6 +1664,28 @@ impl SnapshotFile {
             .import_checkpoint(&self.state)
             .and_then(|point| session.restore(&point))
             .map_err(|error| format!("{}: {error}", self.path.display()))
+    }
+}
+
+/// `SnapshotFile::engine` for a snapshot's session definition.
+fn restoring_engine(
+    definition: &Value,
+    named: Option<RunEngine>,
+) -> Result<Option<RunEngine>, String> {
+    if definition
+        .pointer("/execution/kind")
+        .and_then(Value::as_str)
+        != Some("xp5")
+    {
+        return Ok(named);
+    }
+    let saved = serde_json::from_value::<RunEngine>(definition["engine"].clone())
+        .map_err(|error| format!("snapshot engine: {error}"))?;
+    match named {
+        Some(named) if named != saved => Err(format!(
+            "the snapshot was saved on the {saved:?} engine and cannot restore on {named:?}"
+        )),
+        _ => Ok(Some(saved)),
     }
 }
 

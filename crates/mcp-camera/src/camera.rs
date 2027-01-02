@@ -112,9 +112,8 @@ impl Camera {
         let opened = match &snapshot {
             Some(path) => {
                 let snapshot = boot::SnapshotFile::read(path)?;
-                camera_request.camera.cpu_backend = Some(snapshot.cpu_backend()?);
-                policy = snapshot.execution_policy()?;
-                camera_request.camera.policy = policy;
+                camera_request.camera.adopt_snapshot(&snapshot)?;
+                policy = camera_request.camera.policy;
                 let mut opened = open_unbooted(&library, &state, camera_request)
                     .map_err(|error| error.to_string())?;
                 snapshot.restore(&mut opened.camera.camera.session)?;
@@ -139,6 +138,7 @@ impl Camera {
         let firmware = opened.firmware.clone();
         let rec_unobserved = opened.rec_unobserved.clone();
         let emulator_opened = opened.camera;
+        let engine = emulator_opened.engine;
         let mut camera = Self {
             session: emulator_opened.camera.session,
             resolved: emulator_opened.resolved,
@@ -166,6 +166,7 @@ impl Camera {
             "release": release,
             "snapshot": snapshot.as_ref().map(|path| path.display().to_string()),
             "execution_policy": policy.name(),
+            "engine": engine,
             "cpu_backend": camera.resolved.configuration.cpu_backend(),
             "stage": stage.name(),
             "rec_unobserved": rec_unobserved,
@@ -748,6 +749,39 @@ mod tests {
         }
         std::fs::remove_dir_all(&directory).unwrap();
         eprintln!("open and restore in {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn an_xp5_snapshot_restores_on_the_engine_it_was_saved_on() {
+        let library = Library::from_env().unwrap();
+        if !library.firmwares().iter().any(|row| row.id == "xt5-431") {
+            eprintln!("skipped: no xt5-431 in the library");
+            return;
+        }
+        let directory =
+            std::env::temp_dir().join(format!("fujimod-mcp-xp5-engine-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("start.snapshot");
+        for policy in ["exact", "interactive"] {
+            let (mut saved, _) = Camera::open(request(json!({
+                "body": "xt5", "firmware": "4.31", "engine": "unicorn",
+                "execution_policy": policy, "run_to_rec": false
+            })))
+            .unwrap();
+            saved
+                .checkpoint("start", Some(file.to_str().unwrap()))
+                .unwrap();
+            drop(saved);
+            let restoring = json!({"body": "xt5", "firmware": "4.31", "snapshot": file});
+            let (_, (summary, _)) = Camera::open(request(restoring.clone())).unwrap();
+            assert_eq!(summary["opened"]["engine"], "unicorn", "{policy}");
+            assert_eq!(summary["opened"]["execution_policy"], policy);
+            let mut other = restoring;
+            other["engine"] = json!("hypervisor");
+            let refused = Camera::open(request(other)).err().unwrap();
+            assert!(refused.contains("saved on the Unicorn engine"), "{refused}");
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]

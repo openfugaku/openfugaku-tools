@@ -28,7 +28,7 @@ On ARM64 and x86-64 macOS and Linux, the native build includes Dynarmic.
 Initialize the recursive submodules and install CMake, Ninja, and Boost headers
 before building. `Board.open_camera` and `Board.from_inputs` use Dynarmic for
 exact EXR II, XP4, and X-Processor Pro runs and for the XP5 Cortex-M4.
-`Board.open_camera(snapshot=...)` uses the saved CPU backend. In
+`Board.open_camera(snapshot=...)` uses the saved CPU backend and engine. In
 `Board.from_inputs`, pass `cpu_backend="unicorn"` to select Unicorn or
 `cpu_backend="dynarmic"` to select Dynarmic for supported cores. Use `python_extension.py --no-dynarmic` to build with Unicorn.
 

@@ -229,15 +229,17 @@ fn a_firmware_without_a_user_profile_opens_before_its_first_instruction() {
             eprintln!("skipped: firmware library has no {firmware} update");
             continue;
         };
-        let mut request = Request::new(body, FirmwareChoice::Named(firmware.into()));
-        request.engine = Some(RunEngine::Unicorn);
+        // A default open is exact and names no engine, so it takes Unicorn on every host.
+        let request = Request::new(body, FirmwareChoice::Named(firmware.into()));
         let opened = open(&library, &support::state(), request.clone()).expect("stock open");
+        assert_eq!(opened.engine, RunEngine::Unicorn);
         assert_eq!(opened.stage, Stage::BootRom);
         assert!(opened.rec_unobserved.is_some());
         let executed: u64 = opened.session().board.instruction_counts().iter().sum();
         assert_eq!(executed, 0);
         // A checkpoint restores into this camera, whose caller did not ask for REC.
         let unbooted = open_unbooted(&library, request).expect("unbooted camera");
+        assert_eq!(unbooted.engine, RunEngine::Unicorn);
         assert_eq!(unbooted.rec_unobserved, None);
     }
 }

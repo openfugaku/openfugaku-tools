@@ -51,6 +51,10 @@ body, and the body's description is the hardware.
   anyway is stored.
 - `date`, `scene` and `engine` can override run inputs. The `boot` default
   is `stock` and the description's `execution_policy` defaults to `exact`.
+  An `exact` open that names no `engine` runs on Unicorn where the run
+  configuration names Hypervisor, which executes `exact` one instruction at a
+  time. On an Apple silicon Mac, name `interactive` to open an X-Processor 5
+  body on Hypervisor.
 
 The command line's `boot` also takes `--actions`, a list of timed inputs named
 as the MCP server's input tools name them

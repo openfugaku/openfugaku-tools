@@ -198,9 +198,9 @@ devices and scene all match.
 
 `camera_open` from a file hides that step. It asks the builder for the
 unexecuted board from the same request (`open_unbooted`), using the snapshot's
-CPU backend and execution policy, then imports and restores the snapshot. The
-builder's firmware library and resolved configuration are what make the
-snapshot's definition, firmware images, devices and scene match.
+CPU backend, engine and execution policy, then imports and restores the
+snapshot. The builder's firmware library and resolved configuration are what
+make the snapshot's definition, firmware images, devices and scene match.
 
 Measured on X70 1.10 with the release `fujimod-emulator` CLI, on a 4-core
 cloud machine with Mesa's software Vulkan driver:
@@ -234,7 +234,8 @@ cloud machine with Mesa's software Vulkan driver:
   or `autostart` whose card names no files downloads the current release
   card into the state directory for the firmware.
 - `settings`, `date`, `scene`, `engine`: the session's choices.
-- `execution_policy`: `exact` (the default) or `interactive`.
+- `execution_policy`: `exact` (the default) or `interactive`. An `exact` open
+  that names no `engine` runs an X-Processor 5 body on Unicorn.
 - `boot_cache`: restore a saved boot with the same inputs instead of
   booting, and save this boot; the default. `false` boots from scratch and
   saves nothing.

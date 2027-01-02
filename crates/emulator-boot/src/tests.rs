@@ -35,6 +35,29 @@ fn xp5_power_cycle_rom_is_optional_for_loader_startup() {
 }
 
 #[test]
+fn an_xp5_snapshot_restores_only_on_its_saved_engine() {
+    let engine = |name: &str| name.parse::<RunEngine>().unwrap();
+    for (saved, other) in [("unicorn", "hypervisor"), ("hypervisor", "unicorn")] {
+        let definition = serde_json::json!({"execution": {"kind": "xp5"}, "engine": saved});
+        for named in [None, Some(engine(saved))] {
+            assert_eq!(
+                restoring_engine(&definition, named),
+                Ok(Some(engine(saved)))
+            );
+        }
+        let refused = restoring_engine(&definition, Some(engine(other))).unwrap_err();
+        assert!(refused.contains("saved on the"), "{refused}");
+    }
+    let unknown = serde_json::json!({"execution": {"kind": "xp5"}});
+    assert!(restoring_engine(&unknown, None).is_err());
+    // Other processors keep whatever the caller named.
+    let exr2 = serde_json::json!({"execution": {"processors": []}});
+    assert_eq!(restoring_engine(&exr2, None), Ok(None));
+    let unicorn = Some(engine("unicorn"));
+    assert_eq!(restoring_engine(&exr2, unicorn), Ok(unicorn));
+}
+
+#[test]
 fn clock_override_updates_the_device_clock_and_requires_one_rtc() {
     let mut plan = json!({"nodes":[{"endpoint":{"clock":{
         "initial_seconds": 0, "maximum_seconds": u32::MAX,
