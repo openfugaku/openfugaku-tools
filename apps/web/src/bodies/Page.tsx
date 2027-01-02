@@ -9,6 +9,8 @@ import { downloadableModels, releaseStatus } from './availability';
 import type { FirmwareLibrary } from '../cameras/firmware-library';
 import { FeatureIcon } from '../home/FeatureIcon';
 import { catalog } from '../home/catalog';
+import { manualRoot } from '../docs/manual-routes';
+import { manualCameras, manualChaptersFor } from '../docs/manual-data';
 import { cameraProgress } from '../ui/catalog-progress';
 import { phases, stepPassed, outcomeLabel, type FirmwareProgress } from '../ui/camera-progress';
 import { illustration } from '../ui/cameras';
@@ -389,6 +391,37 @@ function VersionHistory(props: { model: string }) {
   );
 }
 
+/** This camera's manual: its chapters, with links that open the manual for this camera. */
+function CameraManual(props: { model: string }) {
+  const query = () => '?body=' + releaseBody(props.model);
+  return (
+    <section class="body-manual" id="manual">
+      <div class="body-feature-heading">
+        <h2>Manual</h2>
+        <a href={manualRoot + query()}>Open the {props.model} manual ›</a>
+      </div>
+      <div class="body-manual-chapters">
+        <For each={manualChaptersFor(props.model)}>
+          {(chapter) => (
+            <section>
+              <h3>{chapter.title}</h3>
+              <ul>
+                <For each={chapter.pages}>
+                  {(page) => (
+                    <li>
+                      <a href={page.href + query()}>{page.title}</a>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </section>
+          )}
+        </For>
+      </div>
+    </section>
+  );
+}
+
 export default function BodyPage(props: { body: Body }) {
   const { model } = props.body;
   const progress = cameraProgress[model];
@@ -412,6 +445,9 @@ export default function BodyPage(props: { body: Body }) {
                 <nav class="body-jumps" aria-label="On this page">
                   <a href={props.body.path + '#download'}>Download</a>
                   <a href={props.body.path + '#versions'}>Versions</a>
+                  <Show when={manualCameras.includes(model)}>
+                    <a href={props.body.path + '#manual'}>Manual</a>
+                  </Show>
                   <a href={props.body.path + '#features'}>Features</a>
                 </nav>
               </Show>
@@ -441,6 +477,9 @@ export default function BodyPage(props: { body: Body }) {
                 <CameraNote model={model} />
                 <VersionHistory model={model} />
               </section>
+              <Show when={manualCameras.includes(model)}>
+                <CameraManual model={model} />
+              </Show>
               {emulator}
               <div class="body-results">
                 <Progress progress={progress} />

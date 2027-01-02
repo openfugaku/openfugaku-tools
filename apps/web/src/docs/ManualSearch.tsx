@@ -1,5 +1,6 @@
 import { For, Show, createSignal, onSettled } from 'solid-js';
 import type { ManualHit } from './manual-search';
+import { manualCamera } from './manual-camera';
 import './manual-search.css';
 
 type Search = typeof import('./manual-search');
@@ -32,7 +33,7 @@ export function ManualSearch(props: { label: string }) {
   const load = () => {
     if (!search()) void import('./manual-search').then((module) => setSearch(() => module));
   };
-  const hits = (): ManualHit[] => search()?.searchManual(query()) ?? [];
+  const hits = (): ManualHit[] => search()?.searchManual(query(), 20, manualCamera()) ?? [];
 
   const close = () => {
     setOpen(false);
@@ -132,7 +133,11 @@ export function ManualSearch(props: { label: string }) {
                   aria-selected={index() === active() ? 'true' : 'false'}
                   onPointerMove={() => void setActive(index())}
                 >
-                  <a href={hit.href} onClick={() => setOpen(false)}>
+                  <a
+                    href={hit.href}
+                    class={{ 'manual-search-other': !hit.applies }}
+                    onClick={() => setOpen(false)}
+                  >
                     <b>
                       <Highlighted
                         text={hit.title}
@@ -140,6 +145,9 @@ export function ManualSearch(props: { label: string }) {
                         normalize={module().normalizeTerm}
                       />
                     </b>
+                    <Show when={!hit.applies}>
+                      <span class="manual-search-missing">Not on {manualCamera()}</span>
+                    </Show>
                     <Show when={hit.trail.length}>
                       <span class="manual-search-trail">{hit.trail.join(' › ')}</span>
                     </Show>

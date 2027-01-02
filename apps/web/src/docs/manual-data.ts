@@ -25,6 +25,10 @@ export type ManualPage = {
   title: string;
   summary: string;
   introduction: string;
+  /** Introductions for cameras whose settings the shared one doesn't describe. */
+  introductions?: readonly { cameras: readonly string[]; text: string }[];
+  /** The cameras the page is for, when that isn't every camera. */
+  cameras?: readonly string[];
   sections: readonly ManualSection[];
 };
 
@@ -39,6 +43,39 @@ export function releaseNoteFeature(id: string) {
 }
 
 export const manualMenuRows = manual.menus;
+
+/** Cameras the manual covers, in name order. */
+export const manualCameras = [
+  ...new Set(
+    Object.values(pages).flatMap((page) => page?.sections.flatMap((s) => s.cameras) ?? []),
+  ),
+].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+
+/** Text without a camera list applies to every camera. */
+export function coversCamera(cameras: readonly string[] | undefined, camera?: string) {
+  return !camera || !cameras?.length || cameras.includes(camera);
+}
+
+/** The page as one camera's owner reads it, or undefined when nothing on it applies. */
+export function manualPageFor(page: ManualPage, camera?: string): ManualPage | undefined {
+  if (!camera) return page;
+  if (!coversCamera(page.cameras, camera)) return undefined;
+  const sections = page.sections.filter((section) => coversCamera(section.cameras, camera));
+  if (page.sections.length && !sections.length) return undefined;
+  const own = page.introductions?.find(({ cameras }) => cameras.includes(camera));
+  return { ...page, introduction: own?.text ?? page.introduction, sections };
+}
+
+/** The contents for one camera, without the pages and chapters that don't apply to it. */
+export function manualChaptersFor(camera?: string) {
+  return manual.chapters.flatMap((chapter) => {
+    const list = chapter.pages.flatMap((slug) => {
+      const page = pages[slug] && manualPageFor(pages[slug], camera);
+      return page ? [{ title: page.title, summary: page.summary, href: manualPagePath(slug) }] : [];
+    });
+    return list.length ? [{ title: chapter.title, pages: list }] : [];
+  });
+}
 
 export function manualRoutes() {
   return [manualRoot, manualMenus, ...Object.keys(pages).map(manualPagePath)];

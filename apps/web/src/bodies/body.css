@@ -527,6 +527,36 @@
   color: #64b4ff;
   text-decoration: none;
 }
+.body-manual-chapters {
+  columns: 3 220px;
+  column-gap: 40px;
+}
+.body-manual-chapters section {
+  break-inside: avoid;
+  margin-bottom: 22px;
+}
+.body-manual-chapters h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.body-manual-chapters ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.body-manual-chapters li a {
+  display: block;
+  padding: 3px 0;
+  color: var(--dim);
+  font-size: 14px;
+  text-decoration: none;
+}
+.body-manual-chapters li a:hover {
+  color: white;
+}
+.body-manual .body-feature-heading {
+  margin-bottom: 18px;
+}
 .body-versions-all {
   min-height: 44px;
   padding: 0;
