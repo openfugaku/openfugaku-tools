@@ -1156,8 +1156,8 @@ pub struct SelectiveColour {
     pub family: [usize; 6],
     /// The scale of each node's row, Q8 of the family's Weak shape.
     pub scale: [u32; 6],
-    /// The six node rows as decoded (`codes[3]`, `primary[4]`, `secondary[4]`), in the sorted
-    /// node order (each row with its own boundary).
+    /// The six node rows as decoded (`codes[3]`, `primary[4]`, `secondary[4]`), already in
+    /// ascending hue-node order, independent of the raw boundary-word order.
     pub rows: [[i32; 11]; 6],
     /// The two tint halfwords (`0xffd081a4`): carried for the log, not part of the law.
     pub tint: [u32; 2],
@@ -1218,17 +1218,18 @@ impl SelectiveColour {
         });
         // The traced film-1/4 block lists its boundaries 47, 83, 156, 194, 347, 286: the last
         // two words are swapped against the X100VI DAT's ascending 286, 347. The node law needs
-        // ascending boundaries (color_chrome.c `valid`), so the six boundaries are sorted and
-        // each node's row travels with its own boundary: for the traced profile 12 the two rows
-        // involved (4 and 5) are the same Color Chrome row, so the layout is the X100VI decode's
-        // ascending one (47, 83, 156, 194, 286, 347) with the same six rows.
-        let mut nodes: Vec<(u32, [i32; 11])> = bounds.into_iter().zip(rows).collect();
-        nodes.sort_by_key(|(bound, _)| *bound);
+        // ascending boundaries (color_chrome.c `valid`), so the six boundaries are sorted. The
+        // node rows are already in ascending order and stay where they are. The film-1 rows 4 and
+        // 5 are equal and cannot show this; REALA ACE's second-pass rows differ (scales 64 and
+        // 192), and a physical X-H2S 7.30 applies row 4 at 286 degrees and row 5 at 347.
+        let mut sorted = bounds;
+        sorted.sort_unstable();
+        let nodes = sorted.into_iter().zip(rows);
         let mut bounds = [0u32; 6];
         let mut rows = [[0i32; 11]; 6];
         let mut family = [0usize; 6];
         let mut scale = [0u32; 6];
-        for (node, (bound, row)) in nodes.into_iter().enumerate() {
+        for (node, (bound, row)) in nodes.enumerate() {
             if bound >= SELECTIVE_TURN || (node > 0 && bound <= bounds[node - 1]) {
                 return None;
             }
@@ -3923,7 +3924,7 @@ mod tests {
             ]
         );
         // The traced boundary words are 47, 83, 156, 194, 347, 286: sorted to the X100VI DAT's
-        // ascending 286, 347, each node's row travelling with its own boundary.
+        // ascending 286, 347; the node rows keep their order.
         assert_eq!(
             selective.bounds,
             [47 * 64, 83 * 64, 156 * 64, 194 * 64, 286 * 64, 347 * 64]
@@ -3963,6 +3964,54 @@ mod tests {
             ),
             "{line}"
         );
+    }
+
+    /// Rows 4 and 5 keep their places when the swapped boundary words 347, 286 are sorted: a
+    /// weaker row 4 belongs to 286 degrees.
+    #[test]
+    fn selective_colour_keeps_the_row_order_when_it_sorts_the_boundaries() {
+        let mut words = selective_words();
+        // Row 4 at a quarter of the Weak shape: primary 0, -57, 0, 0 and secondary 32, 36, 0, 0.
+        words.insert(SELECTIVE_PRIMARY + 32, (-57i32 as u32 & 0x7ff) << 16);
+        words.insert(SELECTIVE_PRIMARY + 36, 0);
+        words.insert(SELECTIVE_SECONDARY + 32, 36 << 16 | 32);
+        words.insert(SELECTIVE_SECONDARY + 36, 0);
+        let selective = selective_of(&words).expect("a scaled Weak row is valid");
+        assert_eq!(selective.bounds[4..], [286 * 64, 347 * 64]);
+        assert_eq!(selective.scale, [256, 512, 512, 256, 64, 256]);
+    }
+
+    /// Sorting the boundary words must not change actual rendered output when rows differ.
+    #[test]
+    fn selective_colour_output_matches_canonical_boundary_order() {
+        let mut swapped = selective_words();
+        swapped.insert(SELECTIVE_PRIMARY + 32, (-57i32 as u32 & 0x7ff) << 16);
+        swapped.insert(SELECTIVE_PRIMARY + 36, 0);
+        swapped.insert(SELECTIVE_SECONDARY + 32, 36 << 16 | 32);
+        swapped.insert(SELECTIVE_SECONDARY + 36, 0);
+        let mut canonical = swapped.clone();
+        canonical.insert(SELECTIVE_BOUNDS + 8, 347 << 16 | 286);
+        let swapped = selective_of(&swapped).expect("traced boundary order");
+        let canonical = selective_of(&canonical).expect("ascending boundary order");
+        let original = selective_of(&selective_words()).expect("equal rows");
+        let mut changed = 0;
+        for y in [0, 32, 96, 160, 255] {
+            for cb in (0..=255).step_by(2) {
+                for cr in (0..=255).step_by(2) {
+                    let actual = swapped.apply([y, cb, cr]);
+                    assert_eq!(actual, canonical.apply([y, cb, cr]), "{y}, {cb}, {cr}");
+                    assert_eq!((actual[1], actual[2]), (cb, cr));
+                    assert!((0..=y).contains(&actual[0]));
+                    if (cb, cr) == (128, 128) {
+                        assert_eq!(actual[0], y);
+                    }
+                    if actual != original.apply([y, cb, cr]) {
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        assert!(changed > 0, "the unequal row fixture must affect output");
     }
 
     /// The stage is inert without its enable, outside the node law, or when a node row is not a
