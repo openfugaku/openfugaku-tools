@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import type { PhysicalControls } from 'fujimod';
+import gfx50r from '../../../catalog/bodies/gfx50r/controls.json';
 import x70 from '../../../catalog/bodies/x70/controls.json';
 import x100v from '../../../catalog/bodies/x100v/controls.json';
 import xe4 from '../../../catalog/bodies/xe4/controls.json';
@@ -53,6 +54,20 @@ test('X-T10 enters service mode with the selector up and the shutter fully press
 
 test('X-E4 enters service mode with the focus lever up and the shutter fully pressed, USB connected', () => {
   expect(bootCombination(xe4 as PhysicalControls, 'service')).toEqual({
+    usb: true,
+    hold: [{ id: 'focus_stick.up' }, { id: 'shutter_button', stage: 'full' }],
+  });
+});
+
+test('GFX 50R boots from SD with the rear command dial pressed and Fn1, USB unplugged', () => {
+  expect(bootCombination(gfx50r as PhysicalControls, 'sd')).toEqual({
+    usb: false,
+    hold: [{ id: 'rear_command_dial.press' }, { id: 'fn1_button' }],
+  });
+});
+
+test('GFX 50R enters service mode with the focus stick up and the shutter fully pressed, USB connected', () => {
+  expect(bootCombination(gfx50r as PhysicalControls, 'service')).toEqual({
     usb: true,
     hold: [{ id: 'focus_stick.up' }, { id: 'shutter_button', stage: 'full' }],
   });

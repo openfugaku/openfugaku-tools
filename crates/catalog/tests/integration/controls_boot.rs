@@ -165,6 +165,31 @@ fn confirmed_combinations_load_from_controls() {
                 .collect::<Vec<_>>(),
             ["rear_command_dial.press", "fn1_button"]
         );
+        let gfx50r = catalog.resolve_firmware("gfx50r-311").unwrap();
+        let gfx50r = fujimod_catalog_controls::PhysicalControls::decode_document(
+            gfx50r.physical_controls.as_ref().unwrap(),
+            "gfx50r",
+        )
+        .unwrap();
+        assert_eq!(gfx50r.boot[&BootMode::Sd].usb, Some(false));
+        assert_eq!(
+            gfx50r.boot[&BootMode::Sd]
+                .hold
+                .iter()
+                .map(|input| input.id.as_str())
+                .collect::<Vec<_>>(),
+            ["rear_command_dial.press", "fn1_button"]
+        );
+        let gfx50r_service = &gfx50r.boot[&BootMode::Service];
+        assert_eq!(gfx50r_service.usb, Some(true));
+        assert_eq!(
+            gfx50r_service
+                .hold
+                .iter()
+                .map(|input| (input.id.as_str(), input.stage.as_deref()))
+                .collect::<Vec<_>>(),
+            [("focus_stick.up", None), ("shutter_button", Some("full"))]
+        );
     }
 }
 

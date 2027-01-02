@@ -3443,7 +3443,17 @@
     "xp5": null,
     "cold_start": null,
     "file_api": null,
-    "sd_boot_combination": null,
+    "sd_boot_combination": {
+      "usb": false,
+      "hold": [
+        {
+          "id": "rear_command_dial.press"
+        },
+        {
+          "id": "fn1_button"
+        }
+      ]
+    },
     "firmware_update": null,
     "updater": null,
     "missing": [
