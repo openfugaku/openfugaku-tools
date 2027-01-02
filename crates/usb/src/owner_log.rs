@@ -160,6 +160,7 @@ fn decode(
                 (0x200001, Some(1)) => "Read log",
                 (0x200001, Some(2)) => "Read memory",
                 (0x200001, Some(3)) => "Write memory",
+                (0x200001, Some(4)) => "Drain debug buffer",
                 (0x200001, Some(5)) => "Debug event",
                 (0x200001, Some(6)) => "Console submit",
                 (0x200001, Some(7)) => "Console poll",
@@ -491,6 +492,40 @@ mod tests {
                 assert!(log.receiver.try_recv().is_err());
             }
         }
+    }
+    #[test]
+    fn drain_debug_buffer_is_decoded_in_owner_log() {
+        let mut recorder = Recorder::default();
+        let log = recorder.watch();
+        let mut request = vec![0u8; 36];
+        request[..4].copy_from_slice(&0x200001u32.to_le_bytes());
+        request[16..20].copy_from_slice(&4u32.to_le_bytes());
+        request[20..24].copy_from_slice(&64u32.to_le_bytes());
+        recorder.start(
+            "camera",
+            SessionOwner::Local { tool: None },
+            &envelope(0xd0, 36),
+        );
+        recorder.payload(false, &request, 36, 36, None);
+        let sent = log.receiver.try_recv().unwrap();
+        assert_eq!(sent.decoded.operation, "Drain debug buffer");
+        assert_eq!(sent.decoded.command, Some(0x200001));
+        assert_eq!(sent.decoded.function, Some(4));
+
+        let mut reply = vec![0u8; 28];
+        reply[..4].copy_from_slice(&0x200001u32.to_le_bytes());
+        reply[16..20].copy_from_slice(&4u32.to_le_bytes());
+        recorder.start(
+            "camera",
+            SessionOwner::Local { tool: None },
+            &envelope(0xd1, 100),
+        );
+        recorder.payload(true, &reply, 100, 28, None);
+        let received = log.receiver.try_recv().unwrap();
+        assert_eq!(received.decoded.operation, "Drain debug buffer");
+        assert_eq!(received.decoded.command, Some(0x200001));
+        assert_eq!(received.decoded.function, Some(4));
+        assert!(log.receiver.try_recv().is_err());
     }
     #[test]
     fn slow_subscribers_report_overflow_instead_of_silent_loss() {

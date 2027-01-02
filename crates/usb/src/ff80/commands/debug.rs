@@ -120,6 +120,9 @@ pub struct ConsoleReply {
     pub raw: Vec<u8>,
 }
 
+/// Poll the debug console output once. Firmware may return fewer bytes than
+/// `capacity` (for example, X-T30 2.01 clamps output to `min(capacity, 256) - 1`
+/// = 255 bytes to reserve a trailing NUL).
 pub(crate) fn console_poll(capacity: NonZeroU32) -> Vec<u8> {
     let mut bytes = vec![0; 32];
     bytes[..4].copy_from_slice(&0x200001u32.to_le_bytes());
@@ -182,9 +185,12 @@ pub(crate) fn decode_log(bytes: Vec<u8>, capacity: NonZeroU32) -> Result<LogRepl
 
 /// Memory operation 4 reads the secondary buffered debug source. It shares the
 /// operation-1 request and reply shape (a single capacity parameter and a
-/// status/size header); only the operation code differs. Exposed so callers
-/// that must address operation 4 directly have a first-class command for it
-/// rather than a raw `research` request.
+/// status/size header); only the operation code differs. Depending on firmware
+/// (for example, X-T30 2.01), operation 4 may alias the operation-1 ring-buffer
+/// drain handler, while remaining a distinct typed operation for bodies where
+/// the two sources differ. Exposed so callers that must address operation 4
+/// directly have a first-class command for it rather than a raw `research`
+/// request.
 pub(crate) fn drain_request(capacity: NonZeroU32) -> Vec<u8> {
     buffered_read_request(4, capacity)
 }
@@ -278,5 +284,51 @@ mod tests {
         );
         bytes[28..32].copy_from_slice(&11u32.to_le_bytes());
         assert!(decode_console(bytes, capacity).is_err());
+    }
+    #[test]
+    fn debug_event_decode_validates_exact_parameter_echo_and_device_status() {
+        let event = DebugEvent::Key {
+            name: EventName::new("S1").unwrap(),
+            state: KeyState::On,
+        };
+        let (request, parameters) = event.encode(NonZeroU32::new(256).unwrap()).unwrap();
+        let valid = request[..36].to_vec();
+        assert_eq!(
+            DebugEvent::decode(valid.clone(), &parameters).unwrap(),
+            Vec::<u8>::new()
+        );
+
+        // Replies shorter or longer than the 36-byte requested header are rejected.
+        let mut oversized = valid.clone();
+        oversized.resize(284, 0);
+        for wrong in [valid[..32].to_vec(), oversized] {
+            assert!(matches!(
+                DebugEvent::decode(wrong, &parameters),
+                Err(Error::Protocol(_))
+            ));
+        }
+
+        // An altered parameter echo (length field at +0x20) is rejected.
+        let mut altered = valid.clone();
+        altered[32] ^= 1;
+        assert!(matches!(
+            DebugEvent::decode(altered, &parameters),
+            Err(Error::Protocol(_))
+        ));
+
+        // Framed device errors (e.g. primary 1, secondary 3) surface as DeviceStatus.
+        for length in [20, 36] {
+            let mut err_reply = valid[..length].to_vec();
+            err_reply[4..8].copy_from_slice(&1u32.to_le_bytes());
+            err_reply[8..12].copy_from_slice(&3u32.to_le_bytes());
+            assert!(matches!(
+                DebugEvent::decode(err_reply, &parameters),
+                Err(Error::DeviceStatus {
+                    command: 0x200001,
+                    primary: 1,
+                    secondary: 3,
+                })
+            ));
+        }
     }
 }

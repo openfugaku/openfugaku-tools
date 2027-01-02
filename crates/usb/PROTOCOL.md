@@ -32,8 +32,9 @@ work the camera may have started.
 | `1a0002`, functions 2/3     | `read_configuration` / `write_configuration` | One bounded command at an explicit view/page/offset. A storage read can load firmware buffers; a write's effects depend on firmware and location. Persistence is not implied. |
 | `200001`, functions 2/3     | `read_memory` / `write_memory`               | One bounded CPU-address request; explicit firmware limits, no chunking.                                                                                                       |
 | `200001`, function 1        | `read_log`                                   | Treat as consuming retrieval: firmware can advance the log cursor and clear overrun state. Not an observational RAM read or a safely repeatable retry.                        |
+| `200001`, function 4        | `drain_debug_buffer`                         | Consuming retrieval from the secondary buffered debug source; shares the operation-1 wire shape and may alias operation 1 depending on firmware.                                |
 | `200001`, function 5        | `send_event`                                 | Typed key, mode or command event. This can change camera state.                                                                                                               |
-| `200001`, functions 6/7     | `submit_console` / `poll_console`            | Submission and one poll stay separate. Complete, Pending and Unknown progress are explicit; output is preserved as bytes.                                                     |
+| `200001`, functions 6/7     | `submit_console` / `poll_console`            | Submission and one poll stay separate. Complete, Pending and Unknown progress are explicit; output is preserved as bytes. Firmware may clamp returned output below the requested capacity. |
 | `450006`                    | `diagnostic_query`                           | Known BulkSource selector or explicit research tag; raw fields and device status are retained.                                                                                |
 | `550001`                    | `prepare_data_read`                          | Select pattern/echo diagnostic data; no E1 request is implicit.                                                                                                               |
 | `760001`                    | `prepare_data_write`                         | Explicit buffer size and mode; no E0/E8 is implicit.                                                                                                                          |
@@ -52,7 +53,7 @@ completion cannot establish ownership or application completion.
 
 Some statically identified operations remain deliberately unclassified: `1a0000` returns an
 empty acknowledgment; `1a0001` returns a status byte whose
-meaning needs a firmware definition; `200001` function 4 uses the log handler; `660002` prepares firmware download buffers but its complete
+meaning needs a firmware definition; `660002` prepares firmware download buffers but its complete
 update lifecycle is not implemented. They can be inspected through the explicit
 research API. No firmware-update workflow or universal calibration/reset codes
 are inferred from those handlers.
