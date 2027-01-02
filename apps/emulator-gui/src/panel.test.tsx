@@ -1,3 +1,6 @@
+import xe5Controls from '../../../catalog/bodies/xe5/controls.json';
+import xe5Panel from '@fujimod/emulator-ui/panels/xe5.json';
+import { unknownDevicePanelInputIds, type DevicePanel } from '@fujimod/emulator-ui/ui/layout';
 import type { PhysicalControls } from 'fujimod';
 import type { ControlInput } from 'fujimod/emulator';
 import { expect, test } from 'vite-plus/test';
@@ -54,4 +57,27 @@ test('the X-S20 panel keeps controls the session has yet to wire', () => {
 test('the X-T30 II panel keeps controls the session has yet to wire', () => {
   const panel = nativePanel('xt30ii', [], xt30iiControls as PhysicalControls);
   expect(panel.layout).toEqual(xt30iiPanel.layout);
+});
+
+test('X-E5 accepts a missing lens ring but still checks required body inputs', () => {
+  const physical = xe5Controls as PhysicalControls;
+  const ids = unknownDevicePanelInputIds(xe5Panel as DevicePanel, []);
+  const inputs = ids.map((id): ControlInput => ({
+    id,
+    label: id,
+    kind: 'button',
+    supported: true,
+  }));
+  expect(ids).toContain('aperture_ring');
+  expect(ids).toContain('bluetooth_button');
+  expect(nativePanel('xe5', inputs, physical).layout).toEqual(xe5Panel.layout);
+  const bare = inputs.filter(({ id }) => id !== 'aperture_ring');
+  expect(nativePanel('xe5', bare, physical).layout).toEqual(xe5Panel.layout);
+  expect(
+    nativePanel(
+      'xe5',
+      bare.filter(({ id }) => id !== 'bluetooth_button'),
+      physical,
+    ).layout,
+  ).not.toEqual(xe5Panel.layout);
 });

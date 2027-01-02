@@ -30,6 +30,13 @@ test('X-E5 keeps film selection separate from both command dials and the focus s
   expect(panel).toBeDefined();
   const nodes = panel!.layout.flatMap((group) => group.children ?? []);
   const control = (id: string) => nodes.find((node) => node.id === id);
+  const ids = nodes.flatMap((node) =>
+    node.kind === 'control' ? [node.id] : Object.values(node.bindings ?? {}),
+  );
+  expect(ids).toHaveLength(26);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(control('bluetooth_button')?.variant).toBe('key');
+  expect(control('aperture_ring')?.variant).toBe('dial');
   expect(control('film_simulation_dial')?.variant).toBe('dial');
   for (const id of ['front_command_dial', 'rear_command_dial']) {
     expect(control(id)?.variant).toBe('ticks');

@@ -67,7 +67,11 @@ export function nativePanel(
   const device = bodyPanel(body);
   if (
     device?.schema === DEVICE_PANEL_SCHEMA &&
-    (SHOWS_UNWIRED.has(device.body) || unknownDevicePanelInputIds(device, inputs).length === 0)
+    (SHOWS_UNWIRED.has(device.body) ||
+      unknownDevicePanelInputIds(device, inputs).every(
+        // Keep the X-E5 body controls when the mounted lens has no ring.
+        (id) => device.body === 'xe5' && id === 'aperture_ring',
+      ))
   )
     return { ...device, body };
   const layout = defaultLayout(inputs, controls);

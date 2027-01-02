@@ -75,6 +75,18 @@
           "id": "control_lever.toward_grip",
           "variant": "key",
           "face": ["LEVER", "GRIP"]
+        },
+        {
+          "kind": "control",
+          "id": "aperture_ring",
+          "variant": "dial",
+          "caption": "APERTURE"
+        },
+        {
+          "kind": "control",
+          "id": "bluetooth_button",
+          "variant": "key",
+          "face": ["BT"]
         }
       ]
     },
