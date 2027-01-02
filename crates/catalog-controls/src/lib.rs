@@ -2906,6 +2906,53 @@ mod tests {
     }
 
     #[test]
+    fn a_lens_aperture_ring_needs_no_firmware_input() {
+        let (mut physical, firmware) = fixture();
+        let position = |id, value| json!({"id":id,"asserted":true,"key":{"kind":"lens_aperture_ring","value":value}});
+        let mut ring = control(json!({"kind":"ring","motion":{"kind":"positions",
+            "positions":[position("A", 0),position("8", 80)]},"press":null}));
+        ring["positions"] = json!([{"id":"A","label":"A"},{"id":"8","label":"8"}]);
+        physical.controls.insert(
+            "aperture_ring".into(),
+            serde_json::from_value(ring).unwrap(),
+        );
+        let connections = BTreeSet::from(["contact"]);
+        firmware.validate(&physical, &connections).unwrap();
+
+        // The ring is still no firmware input, and its connection must exist.
+        let refused = firmware
+            .input(
+                "aperture_ring",
+                &InputBinding::LensApertureRing { value: 80 },
+            )
+            .unwrap_err();
+        assert!(refused.contains("not a firmware input"), "{refused}");
+        let refused = firmware.validate(&physical, &BTreeSet::new()).unwrap_err();
+        assert!(refused.contains("unknown body connection"), "{refused}");
+
+        // Beside a ring, every other control still needs its firmware input. The
+        // wrong key comes before the ring in one case and after it in the other.
+        for (id, name) in [
+            ("a_button", "UNKNOWN"),
+            ("movie", "UNKNOWN"),
+            ("movie", "UP"),
+        ] {
+            let mut wrong = physical.clone();
+            let button = control(json!({"kind":"button","press":{"kind":"debug_key","name":name}}));
+            wrong
+                .controls
+                .insert(id.into(), serde_json::from_value(button).unwrap());
+            let refused = firmware.validate(&wrong, &connections).unwrap_err();
+            let expected = if name == "UP" {
+                "not claimed by control movie"
+            } else {
+                "unknown firmware debug key"
+            };
+            assert!(refused.contains(expected), "{id} {name}: {refused}");
+        }
+    }
+
+    #[test]
     fn untranslated_scanner_rows_are_recorded_as_undelivered() {
         let (physical, mut firmware) = fixture();
         firmware.scanner.count = 2;

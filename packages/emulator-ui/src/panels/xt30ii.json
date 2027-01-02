@@ -2,6 +2,7 @@
   "schema": 1,
   "body": "xt30ii",
   "detentSounds": {
+    "aperture_ring": "soft",
     "shutter_speed_dial": "firm",
     "exposure_compensation_dial": "crisp",
     "drive_dial": "firm"
@@ -43,6 +44,12 @@
             "M": "M",
             "AUTO": "AUTO"
           }
+        },
+        {
+          "kind": "control",
+          "id": "aperture_ring",
+          "variant": "dial",
+          "caption": "APERTURE"
         }
       ]
     },

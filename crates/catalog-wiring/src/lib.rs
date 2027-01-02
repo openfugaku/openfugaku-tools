@@ -1655,6 +1655,8 @@ mod tests {
             ("xe2s-111", "lens"),
             ("xt3-511", "xp4-spi0"),
             ("xt4-212", "xp4-spi0"),
+            ("xt30ii-204", "xp4-spi0"),
+            ("xs10-311", "xp4-spi0"),
             ("xt5-431", "0xff910000"),
             ("xh2s-730", "0xff910000"),
             ("xm5-130", "0xff910000"),
@@ -1675,6 +1677,19 @@ mod tests {
             assert_eq!(ring.positions[1].position, "1", "{firmware}");
             assert_eq!(ring.positions[19].position, "8", "{firmware}");
             assert_eq!(ring.positions[28].position, "22", "{firmware}");
+            for position in &ring.positions {
+                // A is 0; every other position carries its f-number in tenths.
+                let tenths = match position.position.as_str() {
+                    "A" => 0.0,
+                    stop => stop.parse::<f32>().unwrap() * 10.0,
+                };
+                assert_eq!(
+                    position.keys,
+                    [format!("lens-aperture-ring-{tenths:.0}")],
+                    "{firmware} {}",
+                    position.position
+                );
+            }
             let mut values: Vec<u16> = ring
                 .input
                 .values()
