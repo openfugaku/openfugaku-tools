@@ -1,9 +1,10 @@
-# Reviewed offline X100F and X-T3 backup edits
+# Reviewed offline X100F, X-T3 and X-Pro2 backup edits
 
 `backup::legacy` can plan edits to the published sample layouts for X100F
-(5,660 bytes) and X-T3 (33,404 bytes). The existing header/model/size checks
-remain mandatory. The source records no firmware version. These APIs create
-a local candidate in memory. No device or file operations are performed.
+(5,660 bytes) and X-T3 (33,404 bytes), and to the X-Pro2 5.11 layout (5,628
+bytes, below). The existing header/model/size checks remain mandatory. The
+published source records no firmware version. These APIs create a local
+candidate in memory. No device or file operations are performed.
 
 The offline example previews a recipe patch. Append `--output edited.dat`
 to save the result under a new name. Existing files are never overwritten.
@@ -11,6 +12,41 @@ to save the result under a new name. Existing files are never overwritten.
 ```sh
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-plan xt3.dat 1 recipe.json
 ```
+
+## X-Pro2: inspection, edits and restore
+
+`Inspector` also reads X-Pro2 backups (5,628 bytes) and plans edits to them.
+The layout comes from one owner's file, saved with FUJIFILM X Acquire from an
+X-Pro2 on firmware 5.11. Its C1 and C5 readings were compared with the
+camera's EDIT/SAVE CUSTOM SETTING menus and matched in every mapped field.
+
+- The fields sit at the X100F offsets with the C1 anchor at 3,877, 32 bytes
+  earlier, matching the 32-byte difference in file size. Slots are 256 bytes
+  apart.
+- Slot names start 59 bytes after each anchor and are zero-filled to the end of
+  the 256-byte slot record. The camera's maximum name length is not recorded,
+  so `plan_with_names` accepts at most 12 characters (the longest name seen on
+  that body) of A–Z, 0–9 and space.
+- The payload starts with a 32-bit word that no sum or CRC-32 tried here
+  reproduces. It is not an upload check: it stayed the same across downloads
+  that differed in current shooting state, and edited files with it unchanged
+  were accepted (below). No checksum is written for X-Pro2 plans.
+- On a real X-Pro2 5.11 in USB RAW CONV./BACKUP RESTORE, three uploads used the
+  same SendObjectInfo and SendObject as `backup::restore`, each in a fresh
+  session, each followed by a power cycle and a new download:
+  - an unchanged download: accepted, read back identical;
+  - four characters of C1's name changed (bytes 3,941–3,944): accepted, the
+    menu showed the new name, read back identical to the uploaded file;
+  - C7's film simulation byte (5,413) changed from PROVIA to Velvia: accepted,
+    the menu showed Velvia with C7's other settings unchanged, read back
+    identical to the uploaded file.
+
+  Each edit was then undone by uploading the original, which read back
+  identical to it.
+
+- Only those two kinds of byte were written on the camera. The other mapped
+  fields use the same slot records and the menu-checked read offsets.
+- WB shifts and the per-slot bytes outside the mapped fields are not decoded.
 
 ```rust,ignore
 let inspector = backup::legacy::Inspector::new(&original)?;
@@ -25,7 +61,7 @@ let edited = plan.apply(&original)?;
 The recipe name is descriptive and never renames a bank implicitly.
 `plan_edits(&[SlotEdit { slot, setting, value }])` can edit multiple slots in one
 plan. `plan_with_names(edits, &[NameEdit { slot, name }])` adds explicit X-T3
-name changes. Use C1–C7. Duplicate
+or X-Pro2 name changes. Use C1–C7. Duplicate
 settings or names in a group are rejected, even if their requested values agree.
 
 Planning validates the entire group before returning anything applicable. It

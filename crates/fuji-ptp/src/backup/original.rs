@@ -74,7 +74,10 @@ impl Backup {
         }
         match self.file.model() {
             "X100VI" => self.file.qualify(&self.identity.firmware),
-            "X100F" | "X-T3" => {
+            // X-Pro2 5.11: an unchanged download was uploaded, accepted, and
+            // downloaded identically after a power cycle on a real camera.
+            // Inspector::new requires its 5,628-byte layout.
+            "X100F" | "X-T3" | "X-Pro2" => {
                 let view = legacy::Inspector::new(&self.file)?;
                 if view.checksum().is_some_and(|sum| !sum.matches) {
                     return Err("X-T3 backup checksum mismatch".into());
