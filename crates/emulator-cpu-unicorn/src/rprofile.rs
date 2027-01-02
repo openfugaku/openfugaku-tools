@@ -61,8 +61,8 @@ pub fn enter_irq(cpu: &dyn Cpu) -> Result<Option<IrqEntry>, String> {
 }
 
 /// Unicorn reports UDF and disabled VFP as invalid instructions. Accept only
-/// explicit User-mode UDF and the existing ARM lazy-VFP case; other invalid
-/// instructions still fail at the backend.
+/// explicit User-mode UDF and a VFP instruction the core has disabled, in ARM
+/// or Thumb state; other invalid instructions still fail at the backend.
 pub(super) fn enter_supported_undefined(cpu: &dyn Cpu) -> Result<bool, String> {
     let read = |register| -> Result<u32, String> {
         let mut bytes = [0; 4];
@@ -75,8 +75,19 @@ pub(super) fn enter_supported_undefined(cpu: &dyn Cpu) -> Result<bool, String> {
     let user = old & 31 == 0x10;
     let thumb = old & 0x20 != 0;
     let pc = read(arm::PC)?;
+    let vfp_enabled = || -> Result<bool, String> {
+        let access = read(Register::Arm32(arm::Register::Cpacr))?;
+        let accessible = [20, 22].into_iter().all(|shift| {
+            let value = access >> shift & 3;
+            value == 3 || value == 1 && !user
+        });
+        Ok(accessible && read(Register::Arm32(arm::Register::Fpexc))? & 0x40000000 != 0)
+    };
     if thumb {
-        if !user || !thumb_udf(cpu, pc)? {
+        // Unicorn retires an instruction whose IT condition fails, so one
+        // reported here was executed.
+        let user_udf = user && thumb_udf(cpu, pc)?;
+        if !user_udf && (!thumb_vfp(cpu, pc)? || vfp_enabled()?) {
             return Ok(false);
         }
     } else {
@@ -92,12 +103,7 @@ pub(super) fn enter_supported_undefined(cpu: &dyn Cpu) -> Result<bool, String> {
             {
                 return Ok(false);
             }
-            let access = read(Register::Arm32(arm::Register::Cpacr))?;
-            let accessible = [20, 22].into_iter().all(|shift| {
-                let value = access >> shift & 3;
-                value == 3 || value == 1 && !user
-            });
-            if accessible && read(Register::Arm32(arm::Register::Fpexc))? & 0x40000000 != 0 {
+            if vfp_enabled()? {
                 return Ok(false);
             }
         }
@@ -131,6 +137,19 @@ pub(super) fn enter_supported_undefined(cpu: &dyn Cpu) -> Result<bool, String> {
     cpu.write_register(arm::CORE[14], &link.to_le_bytes())?;
     cpu.write_register(arm::PC, &vector.to_le_bytes())?;
     Ok(true)
+}
+
+/// Whether the Thumb instruction at `pc` is a CP10/CP11 (VFP) one, the Thumb
+/// form of the conditional ARM encodings accepted above.
+fn thumb_vfp(cpu: &dyn Cpu, pc: u32) -> Result<bool, String> {
+    let mut halfword = [0; 2];
+    cpu.read_memory(pc as u64, &mut halfword)?;
+    let first = u16::from_le_bytes(halfword);
+    if !matches!(first >> 8, 0xec..=0xee) {
+        return Ok(false);
+    }
+    cpu.read_memory(pc.wrapping_add(2) as u64, &mut halfword)?;
+    Ok(matches!((u16::from_le_bytes(halfword) >> 8) & 15, 10 | 11))
 }
 
 fn thumb_udf(cpu: &dyn Cpu, pc: u32) -> Result<bool, String> {

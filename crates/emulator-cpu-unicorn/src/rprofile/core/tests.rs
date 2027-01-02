@@ -406,6 +406,115 @@ fn disabled_vfp_enters_the_guest_undefined_vector_and_retries() {
         }
     }
 }
+/// Thumb code at 0x1000 whose VPUSH finds the unit disabled, run to its WFI
+/// in quanta of `quantum`. The ARM handler at the undefined vector enables
+/// CP10/11 and FPEXC and returns to LR minus `back`. Returns r0, the saved
+/// status, LR_und, the handler's entries, SP inside the push, and the final PC.
+fn thumb_disabled_vfp(code: &[u16], back: u32, quantum: usize) -> [u32; 6] {
+    let cpu = processor(&Memory::default());
+    cpu.map_zeroed(0, 0x4000, 7).unwrap();
+    cpu.write_memory(
+        0x1000,
+        &code
+            .iter()
+            .flat_map(|half| half.to_le_bytes())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    // mrs r4, spsr; mov r5, lr; mov r3, #0xf00000; mcr p15, 0, r3, c1, c0, 2;
+    // mov r3, #0x40000000; vmsr fpexc, r3; add r8, r8, #1; subs pc, lr, #back
+    words(
+        &cpu,
+        4,
+        &[
+            0xe14f4000,
+            0xe1a0500e,
+            0xe3a0360f,
+            0xee013f50,
+            0xe3a03101,
+            0xeee83a10,
+            0xe2888001,
+            0xe25ef000 | back,
+        ],
+    );
+    set(&cpu, arm::CORE[13], 0x3000);
+    // Writing the PC selects the instruction set from its low bit.
+    set(&cpu, arm::PC, 0x1001);
+    set(&cpu, arm::CPSR, 0x73);
+    for _ in 0..100 {
+        if matches!(
+            resume(&cpu, quantum).unwrap(),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ) {
+            break;
+        }
+    }
+    [
+        get(&cpu, arm::CORE[0]),
+        get(&cpu, arm::CORE[4]),
+        get(&cpu, arm::CORE[5]),
+        get(&cpu, arm::CORE[8]),
+        get(&cpu, arm::CORE[10]),
+        get(&cpu, arm::PC),
+    ]
+}
+// adds r0, #1; vpush {d8-d9}; mov r10, sp; vpop {d8-d9}; wfi
+const THUMB_VPUSH: [u16; 7] = [0x3001, 0xed2d, 0x8b04, 0x46ea, 0xecbd, 0x8b04, 0xbf30];
+#[test]
+fn a_thumb_instruction_takes_the_disabled_vfp_exception() {
+    for quantum in [1, 17, 1000] {
+        // LR_und is the instruction plus 2, and the saved status keeps T.
+        assert_eq!(
+            thumb_disabled_vfp(&THUMB_VPUSH, 2, quantum),
+            [1, 0x73, 0x1004, 1, 0x2ff0, 0x100e]
+        );
+    }
+}
+#[test]
+fn a_handler_that_returns_four_back_reruns_the_thumb_instruction_before() {
+    for quantum in [1, 17, 1000] {
+        // The ARM-state return address is two bytes early in Thumb state: the
+        // 16-bit ADDS before the VPUSH runs a second time.
+        assert_eq!(
+            thumb_disabled_vfp(&THUMB_VPUSH, 4, quantum),
+            [2, 0x73, 0x1004, 1, 0x2ff0, 0x100e]
+        );
+    }
+}
+#[test]
+fn a_thumb_it_block_keeps_its_state_across_the_disabled_vfp_exception() {
+    for quantum in [1, 17, 1000] {
+        // cmp r0, r0; it eq; vpusheq {d8-d9}; mov r10, sp; vpop {d8-d9}; wfi.
+        // The saved status holds Z, C, T and the IT state of the one instruction.
+        let taken = [
+            0x4280, 0xbf08, 0xed2d, 0x8b04, 0x46ea, 0xecbd, 0x8b04, 0xbf30,
+        ];
+        assert_eq!(
+            thumb_disabled_vfp(&taken, 2, quantum),
+            [0, 0x6000_0873, 0x1006, 1, 0x2ff0, 0x1010]
+        );
+        // cmp r0, r0; it ne; vpushne {d8-d9}; mov r10, sp; wfi: the failed
+        // condition does not reach the unit.
+        let skipped = [0x4280, 0xbf18, 0xed2d, 0x8b04, 0x46ea, 0xbf30];
+        assert_eq!(
+            thumb_disabled_vfp(&skipped, 2, quantum),
+            [0, 0, 0, 0, 0x3000, 0x100c]
+        );
+    }
+}
+#[test]
+fn a_privileged_thumb_udf_keeps_the_backend_refusal() {
+    let cpu = processor(&Memory::default());
+    cpu.map_zeroed(0, 0x4000, 7).unwrap();
+    // udf #0 is not a disabled-VFP access.
+    cpu.write_memory(0x1000, &0xde00u16.to_le_bytes()).unwrap();
+    set(&cpu, arm::CPSR, 0x73);
+    assert!(matches!(
+        run(&cpu, 0x1001, 1),
+        Err(ExecutionError::InvalidInstruction(_))
+    ));
+    assert_eq!(get(&cpu, arm::CPSR) & 31, 0x13);
+}
 #[test]
 fn inactive_vfp_conditions_and_other_invalid_instructions_keep_their_meaning() {
     let cpu = processor(&Memory::default());

@@ -1225,4 +1225,100 @@ mod tests {
         assert_eq!(cpu.exception_entries().unwrap().undefined, 1);
         assert_eq!(entered, 13);
     }
+
+    /// Thumb code at 0x1000 whose VPUSH finds the unit disabled, run to its
+    /// WFI. The ARM handler at the undefined vector enables CP10/11 and FPEXC
+    /// and returns to LR minus `back`. Returns r0, the saved status, LR_und,
+    /// the handler's entries, SP inside the push, and the final PC.
+    fn thumb_disabled_vfp(code: &[u16], back: u32) -> ([u32; 6], u64) {
+        let cpu = Core::new(Model::CortexR5F).unwrap();
+        cpu.map_zeroed(0, 0x4000, 7).unwrap();
+        for (index, half) in code.iter().enumerate() {
+            cpu.write_memory(0x1000 + index as u64 * 2, &half.to_le_bytes())
+                .unwrap();
+        }
+        // mrs r4, spsr; mov r5, lr; mov r3, #0xf00000; mcr p15, 0, r3, c1, c0, 2;
+        // mov r3, #0x40000000; vmsr fpexc, r3; add r8, r8, #1; subs pc, lr, #back
+        let handler = [
+            0xe14f4000,
+            0xe1a0500e,
+            0xe3a0360f,
+            0xee013f50,
+            0xe3a03101,
+            0xeee83a10,
+            0xe2888001,
+            0xe25ef000 | back,
+        ];
+        for (index, word) in handler.iter().enumerate() {
+            cpu.write_memory(4 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_register(arm::CPSR, &0x73u32.to_le_bytes())
+            .unwrap();
+        cpu.write_register(arm::CORE[13], &0x3000u32.to_le_bytes())
+            .unwrap();
+        let reg = |index| unsafe { ffi::dynarmic_get_reg(cpu.inst, index) };
+        let mut begin = 0x1000;
+        for _ in 0..16 {
+            cpu.set_loop_window(true).unwrap();
+            let exit = cpu
+                .run(Run {
+                    begin,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(100),
+                })
+                .unwrap();
+            begin = u64::from(reg(15));
+            if matches!(exit, Exit::Hint(_)) {
+                break;
+            }
+        }
+        (
+            [reg(0), reg(4), reg(5), reg(8), reg(10), reg(15)],
+            cpu.exception_entries().unwrap().undefined,
+        )
+    }
+
+    // adds r0, #1; vpush {d8-d9}; mov r10, sp; vpop {d8-d9}; wfi
+    const THUMB_VPUSH: [u16; 7] = [0x3001, 0xed2d, 0x8b04, 0x46ea, 0xecbd, 0x8b04, 0xbf30];
+
+    #[test]
+    fn a_thumb_instruction_takes_the_disabled_vfp_exception() {
+        // LR_und is the instruction plus 2, and the saved status keeps T.
+        assert_eq!(
+            thumb_disabled_vfp(&THUMB_VPUSH, 2),
+            ([1, 0x73, 0x1004, 1, 0x2ff0, 0x100e], 1)
+        );
+    }
+
+    #[test]
+    fn a_handler_that_returns_four_back_reruns_the_thumb_instruction_before() {
+        // The ARM-state return address is two bytes early in Thumb state: the
+        // 16-bit ADDS before the VPUSH runs a second time.
+        assert_eq!(
+            thumb_disabled_vfp(&THUMB_VPUSH, 4),
+            ([2, 0x73, 0x1004, 1, 0x2ff0, 0x100e], 1)
+        );
+    }
+
+    #[test]
+    fn a_thumb_it_block_keeps_its_state_across_the_disabled_vfp_exception() {
+        // cmp r0, r0; it eq; vpusheq {d8-d9}; mov r10, sp; vpop {d8-d9}; wfi.
+        // The saved status holds Z, C, T and the IT state of the one instruction.
+        let taken = [
+            0x4280, 0xbf08, 0xed2d, 0x8b04, 0x46ea, 0xecbd, 0x8b04, 0xbf30,
+        ];
+        assert_eq!(
+            thumb_disabled_vfp(&taken, 2),
+            ([0, 0x6000_0873, 0x1006, 1, 0x2ff0, 0x1010], 1)
+        );
+        // cmp r0, r0; it ne; vpushne {d8-d9}; mov r10, sp; wfi: the failed
+        // condition does not reach the unit.
+        let skipped = [0x4280, 0xbf18, 0xed2d, 0x8b04, 0x46ea, 0xbf30];
+        assert_eq!(
+            thumb_disabled_vfp(&skipped, 2),
+            ([0, 0, 0, 0, 0x3000, 0x100c], 0)
+        );
+    }
 }
