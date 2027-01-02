@@ -181,11 +181,7 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     if armv7a::data_cache_set_way(word) {
         return 4;
     }
-    if word >> 28 != 15
-        && body & 0x0fff_0ff0 == 0x0e07_0f30
-        && matches!(word & 15, 6 | 10 | 11 | 14)
-        && (word >> 12) & 15 != 15
-    {
+    if armv7a::data_cache_by_address(word) {
         return 14;
     }
     // CPSIE and CPSID without a mode change never switch register banks.
@@ -3630,6 +3626,7 @@ pub struct Core {
     /// The board's CBAR, answered here (`Cpu::set_armv7a_configuration_base`).
     configuration_base: Cell<Option<u32>>,
     exception_entries: Cell<armv7a::Entries>,
+    last_abort: Cell<Option<armv7a::AbortRecord>>,
     loops: loops::Loops,
     owned: RefCell<BTreeMap<u64, Backing>>,
     banks: RefCell<status::Banks>,
@@ -3649,7 +3646,20 @@ struct CompletedInlineMmio {
 }
 
 impl Core {
+    /// Count and record an abort this core has just entered.
     fn count_abort_entry(&self, access: Access) {
+        if self.model == Model::CortexA7 {
+            let fetch = access == Access::Fetch;
+            let fault = |crn, opc2| unsafe { ffi::dynarmic_get_cp15(self.inst, 0, crn, 0, opc2) };
+            self.last_abort.set(Some(armv7a::AbortRecord {
+                // LR_abt, less the offset the entry added.
+                pc: self.reg(14).wrapping_sub(if fetch { 4 } else { 8 }),
+                lr: self.interrupted_lr(),
+                address: fault(6, if fetch { 2 } else { 0 }),
+                status: fault(5, u32::from(fetch)),
+                fetch,
+            }));
+        }
         let mut entries = self.exception_entries.get();
         if access == Access::Fetch {
             entries.prefetch_abort += 1;
@@ -3988,6 +3998,7 @@ impl Core {
             board_owns_instructions: Cell::new(false),
             configuration_base: Cell::new(None),
             exception_entries: Cell::new(armv7a::Entries::default()),
+            last_abort: Cell::new(None),
             loops: loops::Loops::default(),
             owned: RefCell::new(BTreeMap::new()),
             banks: RefCell::new(status::Banks::default()),
@@ -4491,6 +4502,26 @@ impl Core {
         }
         self.set_reg(15, pc.wrapping_add(4));
         Ok(true)
+    }
+
+    /// Take the abort of a data cache operation by address whose address does
+    /// not translate; `Ok(false)` when the operation completes. The JIT keeps
+    /// no cache, so it only stores the operand. Translation, access flag and
+    /// domain faults abort. Permission faults do not: which operations take
+    /// them depends on the architecture version, and none is modeled here.
+    fn data_cache_operand_aborts(&self, word: u32) -> Result<bool, ExecutionError> {
+        let address = self.reg((word >> 12) & 15);
+        match self.shared.walk(address, 1, Access::Read)? {
+            Err(status) if !matches!(status & 15, 13 | 15) => {
+                self.enter_data_abort(
+                    address,
+                    status | armv7a::FAULT_CACHE_MAINTENANCE,
+                    Access::Write,
+                )?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     fn enter_data_abort(
@@ -5426,6 +5457,10 @@ impl Cpu for Core {
 
     fn exception_entries(&self) -> Option<armv7a::Entries> {
         (self.model != Model::CortexM4).then(|| self.exception_entries.get())
+    }
+
+    fn last_abort(&self) -> Option<armv7a::AbortRecord> {
+        self.last_abort.get()
     }
 
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
@@ -6651,6 +6686,20 @@ impl Cpu for Core {
                 return Err(ExecutionError::InvalidInstruction(format!(
                     "VFP or Advanced SIMD disabled at {pc:#010x}"
                 )));
+            }
+            if !plain && self.model == Model::CortexA7 {
+                // T32 stores the halfwords of the same encoding reversed, and
+                // its failed IT condition retired it above.
+                let encoding = if thumb { word.rotate_left(16) } else { word };
+                if armv7a::data_cache_by_address(encoding)
+                    && (!thumb || encoding >> 28 == 14)
+                    && arm::condition_passes(encoding >> 28, cpsr)
+                    && self.data_cache_operand_aborts(encoding)?
+                {
+                    // Charged like any A7 instruction whose access aborts.
+                    self.last_progress.set(self.last_progress.get() + 1);
+                    return Ok(Exit::Stopped);
+                }
             }
             let mut executed = 0;
             if !must_step
@@ -8804,6 +8853,116 @@ mod tests {
         assert_eq!(entries_after.data_abort, entries_before.data_abort + 1);
         assert_eq!(entries_after.prefetch_abort, entries_before.prefetch_abort);
         assert_eq!(cpu.exception_entries().unwrap(), entries_after);
+    }
+
+    /// A Cortex-A7 in Supervisor mode with VA 0-1 MiB mapped for it alone,
+    /// VA 1-2 MiB mapped with no access, and nothing else; `code` is at 0x1000.
+    fn one_mapped_section(code: &[u32]) -> Core {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0, 0x8000, 7).unwrap();
+        cpu.write_memory(0x4000, &0x0000_0c02u32.to_le_bytes())
+            .unwrap();
+        cpu.write_memory(0x4004, &0x0000_0002u32.to_le_bytes())
+            .unwrap();
+        let bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+        cpu.write_memory(0x1000, &bytes).unwrap();
+        for (crn, value) in [(2, 0x4000), (3, 1), (1, 0x0080_0001)] {
+            cpu.coprocessor(fault_register(crn), Some(value)).unwrap();
+        }
+        cpu
+    }
+
+    fn fault_register(crn: u32) -> arm::Coprocessor {
+        arm::Coprocessor {
+            cp: 15,
+            crn,
+            crm: 0,
+            opc1: 0,
+            opc2: 0,
+            secure: 0,
+            wide: false,
+        }
+    }
+
+    const CACHE_BY_ADDRESS: [u32; 4] = [
+        0xee07_1f36, // mcr p15, 0, r1, c7, c6, 1 (DCIMVAC)
+        0xee07_1f3a, // mcr p15, 0, r1, c7, c10, 1 (DCCMVAC)
+        0xee07_1f3b, // mcr p15, 0, r1, c7, c11, 1 (DCCMVAU)
+        0xee07_1f3e, // mcr p15, 0, r1, c7, c14, 1 (DCCIMVAC)
+    ];
+
+    #[test]
+    fn cache_maintenance_of_an_unmapped_address_enters_the_data_abort_vector() {
+        for operation in CACHE_BY_ADDRESS {
+            // Alone in its run (stepped), and inside a batch.
+            for (begin, instructions) in [(0x1004, 1), (0x1000, 64)] {
+                let cpu = one_mapped_section(&[
+                    0xe283_3001, // add r3, r3, #1
+                    operation,
+                    0xe282_2001, // add r2, r2, #1
+                ]);
+                cpu.set_reg(1, 0x8000_0040);
+                cpu.set_reg(14, 0x1234);
+                let run = Run {
+                    begin,
+                    until: Some(0x10),
+                    watchdog_us: 0,
+                    instructions: Some(instructions),
+                };
+                assert!(matches!(cpu.run(run).unwrap(), Exit::Stopped));
+                assert_eq!(cpu.reg(15), 0x10, "{operation:#010x}");
+                assert_eq!(cpu.reg(14), 0x1004 + 8);
+                assert_eq!(cpu.reg(2), 0, "the next instruction ran");
+                let status = 5 | 1 << 11 | armv7a::FAULT_CACHE_MAINTENANCE;
+                assert_eq!(
+                    cpu.coprocessor(fault_register(5), None).unwrap(),
+                    u64::from(status)
+                );
+                assert_eq!(
+                    cpu.coprocessor(fault_register(6), None).unwrap(),
+                    0x8000_0040
+                );
+                assert_eq!(cpu.exception_entries().unwrap().data_abort, 1);
+                assert_eq!(
+                    cpu.last_abort(),
+                    Some(armv7a::AbortRecord {
+                        pc: 0x1004,
+                        lr: 0x1234,
+                        address: 0x8000_0040,
+                        status,
+                        fetch: false,
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cache_maintenance_completes_where_the_address_translates() {
+        for operation in CACHE_BY_ADDRESS {
+            // Mapped; mapped without access, a permission matter only; and
+            // unmapped under a failed condition (EQ with Z clear).
+            for (word, address, cpsr) in [
+                (operation, 0x2000, 0x1d3),
+                (operation, 0x0010_0000, 0x1d3),
+                (operation & 0x0fff_ffff, 0x8000_0000, 0x1d3),
+            ] {
+                let cpu = one_mapped_section(&[word, 0xe282_2001]); // add r2, r2, #1
+                cpu.write_register(arm::CPSR, &u32::to_le_bytes(cpsr))
+                    .unwrap();
+                cpu.set_reg(1, address);
+                cpu.run(Run {
+                    begin: 0x1000,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(2),
+                })
+                .unwrap();
+                assert_eq!((cpu.reg(15), cpu.reg(2)), (0x1008, 1), "{word:#010x}");
+                assert_eq!(cpu.exception_entries().unwrap().data_abort, 0);
+                assert_eq!(cpu.last_abort(), None);
+            }
+        }
     }
 
     #[test]

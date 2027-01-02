@@ -299,6 +299,13 @@ impl Board {
             .ok_or("unknown core")?;
         Ok(board.plus(self.cpu(core)?.exception_entries().unwrap_or_default()))
     }
+    /// The last ARMv7-A abort `core`'s backend entered, if it records them.
+    pub fn armv7a_last_abort(
+        &self,
+        core: usize,
+    ) -> Result<Option<fujimod_emulator_cpu::armv7a::AbortRecord>, String> {
+        Ok(self.cpu(core)?.last_abort())
+    }
     pub fn configure_armv7a(&mut self, core: usize, config: Config) -> Result<(), String> {
         if self.cpu(core)?.model() != Model::CortexA7
             || config.configuration_base & 0x7fff != 0

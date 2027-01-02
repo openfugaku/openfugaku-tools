@@ -26,6 +26,35 @@ impl Entries {
     }
 }
 
+/// An abort as it was entered: its handler soon replaces LR_abt, and the next
+/// abort the fault registers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AbortRecord {
+    /// The aborted instruction.
+    pub pc: u32,
+    /// LR of the interrupted mode: the caller, in a function that keeps it.
+    pub lr: u32,
+    /// DFAR or IFAR.
+    pub address: u32,
+    /// DFSR or IFSR, short-descriptor format.
+    pub status: u32,
+    pub fetch: bool,
+}
+
+/// DFSR.CM: the abort came from a cache maintenance operation. Such an abort
+/// also reports WnR as 1.
+pub const FAULT_CACHE_MAINTENANCE: u32 = 1 << 13;
+
+/// DCIMVAC, DCCMVAC, DCCMVAU or DCCIMVAC from a core register, any condition:
+/// the data cache operations by address, which translate that address and take
+/// its translation, access flag and domain faults.
+pub fn data_cache_by_address(word: u32) -> bool {
+    word >> 28 != 15
+        && word & 0x0fff_0ff0 == 0x0e07_0f30
+        && matches!(word & 15, 6 | 10 | 11 | 14)
+        && (word >> 12) & 15 != 15
+}
+
 /// Instructions the board performs itself: the MPIDR, CBAR and CCSIDR
 /// identity reads, the PMU control and cycle counter (c9, c12/c13, op1 0),
 /// and WFE/WFI/SEV.
