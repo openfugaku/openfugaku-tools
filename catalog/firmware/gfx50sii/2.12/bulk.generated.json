@@ -112,5 +112,57 @@
         }
       ]
     }
-  ]
+  ],
+  "upload": {
+    "pointer": 42930544,
+    "pointer_bytes": 4,
+    "capacity_address": 42930548,
+    "configuration_checks": [],
+    "piece_bytes": 65536,
+    "address_alignment": 32,
+    "code_checks": [
+      {
+        "name": "bulk_upload_command",
+        "address": 35309316,
+        "size": 188,
+        "sha256": "d72c9b7718a05bce1516f822b1f5d008c71f5dfeb57bdc7cd0efe9a41f83d399"
+      },
+      {
+        "name": "bulk_upload_data",
+        "address": 35309656,
+        "size": 176,
+        "sha256": "af1e4738d31740d4a245fe0e695444df2b52dc0aa9cd79e3146ee505572f72e3"
+      },
+      {
+        "name": "bulk_upload_complete_wide_reply",
+        "address": 35307576,
+        "size": 324,
+        "sha256": "3c7b6c4d8e0e20b4443d8239eeed50b4e00e0c8733e647647ffaa5858f7b4857"
+      },
+      {
+        "name": "bulk_upload_setup",
+        "address": 35313512,
+        "size": 236,
+        "sha256": "349e5b68db8739861159dbe2a79d3e36ec8aaba4b2a69cffcb0d21249d773c4c"
+      },
+      {
+        "name": "bulk_upload_le32",
+        "address": 35308148,
+        "size": 52,
+        "sha256": "fd8d195a69e3ab7f1ea4fb72ba93c30a87131e866fa973f2fd509d0b05c87a1c"
+      },
+      {
+        "name": "bulk_upload_opcode_compare",
+        "address": 35314752,
+        "size": 16,
+        "sha256": "73f3d184bc6134409ee10c89ee3e008b58d9eee33649adf01dbd2fb5801340da"
+      },
+      {
+        "name": "bulk_upload_opcode_case",
+        "address": 35314768,
+        "size": 20,
+        "sha256": "93018d765aa95b0ba4e064d179527fcbf8d851ca655f20113adaff022ca4467d"
+      }
+    ]
+  }
 }
