@@ -1,0 +1,13 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "x100vi-touch-panel",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "register-touch-panel",
+      "width": 900,
+      "height": 600
+    }
+  }
+}

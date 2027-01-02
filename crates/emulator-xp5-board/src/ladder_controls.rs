@@ -2299,7 +2299,9 @@ fn touch_panel_target(
     let mut targets = selection.body.wiring.iter().filter_map(|wire| {
         selection.parts.iter().find_map(|part| match part.model {
             PartModel::Peripheral {
-                interface: PeripheralPart::HidTouchPanel { width, height, .. },
+                interface:
+                    PeripheralPart::HidTouchPanel { width, height, .. }
+                    | PeripheralPart::RegisterTouchPanel { width, height },
             } if part.id == wire.target_id => Some((wire, width, height)),
             _ => None,
         })

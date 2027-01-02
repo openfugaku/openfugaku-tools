@@ -2,6 +2,7 @@
 use fujimod_emulator_devices::parts::i2c::Registers;
 use fujimod_emulator_ip::socionext::i2c::{Controller, Options};
 use fujimod_emulator_parts_controls::hid_touch_panel::{self, HidTouchPanel};
+use fujimod_emulator_parts_controls::register_touch_panel::{self, RegisterTouchPanel};
 use fujimod_emulator_parts_io::i2c::{RetainedRegisters, Target, Targets};
 use fujimod_emulator_parts_io::{
     lsm6ds_i2c::Lsm6ds, power_controller::FuelGauge, tmd2772::Proximity,
@@ -39,6 +40,8 @@ enum Part {
     },
     /// Touch panel controller with HID over I2C framing and its interrupt line.
     HidTouchPanel(hid_touch_panel::Options),
+    /// Touch panel controller with one-byte commands and its interrupt line.
+    RegisterTouchPanel(register_touch_panel::Options),
 }
 
 pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<Targets>, String> {
@@ -53,6 +56,7 @@ pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<T
         let line = match connection.part {
             Part::Tmd2772Proximity { interrupt } => interrupt,
             Part::HidTouchPanel(options) => Some(options.interrupt),
+            Part::RegisterTouchPanel(options) => Some(options.interrupt),
             _ => None,
         };
         if let Some(line) = line
@@ -63,7 +67,12 @@ pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<T
     }
     let panels = wiring.targets.iter();
     if panels
-        .filter(|connection| matches!(connection.part, Part::HidTouchPanel(_)))
+        .filter(|connection| {
+            matches!(
+                connection.part,
+                Part::HidTouchPanel(_) | Part::RegisterTouchPanel(_)
+            )
+        })
         .count()
         > 1
     {
@@ -78,6 +87,9 @@ pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<T
                 registers: match connection.part {
                     Part::HidTouchPanel(options) => {
                         Box::new(HidTouchPanel::new(options)?) as Box<dyn Registers>
+                    }
+                    Part::RegisterTouchPanel(options) => {
+                        Box::new(RegisterTouchPanel::new(options)?)
                     }
                     Part::FuelGauge => Box::new(FuelGauge::new()),
                     Part::RetainedRegisters => Box::new(RetainedRegisters::default()),
@@ -127,10 +139,13 @@ mod tests {
         use fujimod_emulator_devices::Device;
         use fujimod_emulator_devices::parts::touch_input::{ContactInput, Phase};
 
-        let wiring = "interrupt = 290\nbyte_ns = 1\n[[targets]]\naddress = 0x24\n\
-            part = { kind = 'hid-touch-panel', interrupt = 102, width = 960, height = 640, \
-            rotated = true }";
-        let mut controller = build(0xff926000, 0x1000, &options(wiring)).unwrap();
+        let hid = "kind = 'hid-touch-panel', rotated = true";
+        let target = |address: u8, kind: &str| {
+            format!(
+                "[[targets]]\naddress = {address}\n\
+                part = {{ {kind}, interrupt = 102, width = 960, height = 640 }}\n"
+            )
+        };
         let contact = |x| ContactInput {
             tick: 5,
             contact: 0,
@@ -138,23 +153,25 @@ mod tests {
             x,
             y: 0,
         };
-        assert_eq!(controller.next_deadline(0), None);
-        let panel = controller.touch_panel_mut().unwrap();
-        assert!(panel.admit_touch(0, &[contact(960)]).is_err());
-        panel.touch(0, &[contact(959)]).unwrap();
-        assert_eq!(controller.next_deadline(0), Some(5));
-        assert!(
-            build(0xff926000, 0x1000, &options(&wiring.replace("102", "290"))).is_err(),
-            "the controller's own line"
-        );
-        assert!(
-            build(
-                0xff926000,
-                0x1000,
-                &options(&wiring.replace("interrupt = 102, ", ""))
-            )
-            .is_err()
-        );
+        let registers = "kind = 'register-touch-panel'";
+        for kind in [hid, registers] {
+            let wiring = format!("interrupt = 290\nbyte_ns = 1\n{}", target(0x24, kind));
+            let mut controller = build(0xff926000, 0x1000, &options(&wiring)).unwrap();
+            assert_eq!(controller.next_deadline(0), None);
+            let panel = controller.touch_panel_mut().unwrap();
+            assert!(panel.admit_touch(0, &[contact(960)]).is_err());
+            panel.touch(0, &[contact(959)]).unwrap();
+            assert_eq!(controller.next_deadline(0), Some(5));
+            for (refused, why) in [
+                (wiring.replace("102", "290"), "the controller's own line"),
+                (wiring.replace("interrupt = 102, ", ""), "no line"),
+                (wiring.clone() + &target(0x25, hid), "two panels"),
+                (wiring.clone() + &target(0x25, registers), "two panels"),
+            ] {
+                let built = build(0xff926000, 0x1000, &options(&refused));
+                assert!(built.is_err(), "{kind}: {why}");
+            }
+        }
         let plain = "interrupt = 290\nbyte_ns = 1";
         assert!(
             build(0xff926000, 0x1000, &options(plain))

@@ -1585,6 +1585,13 @@ mod tests {
         let resolved = ResolvedConfiguration::bundled("x100vi-131").unwrap();
         let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
         let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        assert_eq!(
+            names.touch_screen,
+            Some((
+                ("touchscreen".into(), "Touch screen".into()),
+                ("0xff926000".into(), 900, 600)
+            ))
+        );
         let nodes = Nodes {
             adc: "adc".into(),
             gpio: "gpio".into(),
@@ -1680,20 +1687,28 @@ mod tests {
             pin: Pin { port: 0, pin: 14 },
             high: false
         }));
-        let dials: Vec<_> = panel
+        let interfaces: Vec<_> = panel
             .confirmation
             .interfaces
             .iter()
             .map(|interface| match interface {
-                Interface::Rotary { id, node, .. } => (id.as_str(), node.as_str()),
-                _ => panic!("only command dials are interfaces"),
+                Interface::Rotary { id, node, .. }
+                | Interface::Touch {
+                    id,
+                    node,
+                    width: 900,
+                    height: 600,
+                    offsets: [0, 0],
+                } => (id.as_str(), node.as_str()),
+                _ => panic!("only the command dials and the touch screen are interfaces"),
             })
             .collect();
         assert_eq!(
-            dials,
+            interfaces,
             [
                 ("rear_command_dial", "rear-dial"),
-                ("front_command_dial", "front-dial")
+                ("front_command_dial", "front-dial"),
+                ("touchscreen", "0xff926000")
             ]
         );
     }

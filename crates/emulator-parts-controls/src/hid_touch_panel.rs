@@ -35,6 +35,7 @@
 //! declared model inputs, not measured on a part. The reset input is not
 //! modeled: the part is out of reset from the start, awake, and never produces
 //! a reset report.
+use crate::contacts::{self, CONTACTS, Contact, QUEUE_LIMIT};
 use fujimod_emulator_devices::{
     Cx,
     capability::TouchPanel,
@@ -51,13 +52,11 @@ use std::collections::VecDeque;
 /// Virtual nanoseconds between two reports.
 pub const SCAN_NS: u64 = 10_000_000;
 const STAMP_NS: u64 = 100_000;
-const CONTACTS: usize = 2;
 const HEADER_BYTES: usize = 7;
 const RECORD_BYTES: usize = 10;
 const TOUCH_REPORT_ID: u8 = 0x01;
 const COMMAND_REGISTER: [u8; 2] = [0x05, 0x00];
 const SET_POWER: u8 = 0x08;
-const QUEUE_LIMIT: usize = 4096;
 
 const EVENT_TOUCH_DOWN: u8 = 1;
 const EVENT_MOVE: u8 = 2;
@@ -75,14 +74,6 @@ pub struct Options {
     /// The panel is mounted turned by 180 degrees: a contact at (x, y) is
     /// reported as (`width` - x, `height` - y).
     pub rotated: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Contact {
-    down: bool,
-    x: u16,
-    y: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,29 +139,16 @@ impl HidTouchPanel {
     /// `planned` down and at time `last` or later.
     fn plan<'a>(
         &self,
-        mut planned: [bool; CONTACTS],
-        mut last: u64,
+        planned: [bool; CONTACTS],
+        last: u64,
         script: impl IntoIterator<Item = &'a ContactInput>,
     ) -> Result<[bool; CONTACTS], String> {
-        for e in script {
-            if e.tick < last
-                || e.contact >= CONTACTS
-                || e.x >= self.options.width
-                || e.y >= self.options.height
-            {
-                return Err(format!(
-                    "touch needs ordered future ticks, contact 0 or 1 and coordinates inside \
-                     {}x{}",
-                    self.options.width, self.options.height
-                ));
-            }
-            if (e.phase == Phase::Down) == planned[e.contact] {
-                return Err("touch phase conflicts with the scripted contact state".into());
-            }
-            planned[e.contact] = e.phase != Phase::Up;
-            last = e.tick;
-        }
-        Ok(planned)
+        contacts::plan(
+            (self.options.width, self.options.height),
+            planned,
+            last,
+            script,
+        )
     }
 
     fn dirty(&self) -> bool {

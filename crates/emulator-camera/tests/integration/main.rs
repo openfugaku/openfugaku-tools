@@ -7,6 +7,7 @@ mod exr2_stock_rec;
 mod power_cycle;
 mod support;
 mod x100v_rec;
+mod x100vi_touch;
 mod x70_image;
 mod x70_options;
 mod xe2s_loader_panel;

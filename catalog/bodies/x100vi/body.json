@@ -509,6 +509,46 @@
           }
         ]
       }
+    },
+    {
+      "id": "touch-panel-bus",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c2",
+          "channel": 0,
+          "address": 85
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 102
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "x100vi-131"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "x100vi-131",
+            "address": 21941052,
+            "space": "code"
+          },
+          {
+            "firmware_id": "x100vi-131",
+            "address": 27156720,
+            "space": "data"
+          },
+          {
+            "firmware_id": "x100vi-131",
+            "address": 27165248,
+            "space": "data"
+          }
+        ]
+      }
     }
   ],
   "parts": [
@@ -527,7 +567,8 @@
     "control-bus-device-68",
     "x100vi-display-panel",
     "x-trans-5-hr-image-sensor",
-    "x100vi-stabilizer-stage"
+    "x100vi-stabilizer-stage",
+    "x100vi-touch-panel"
   ],
   "wiring": [
     {
@@ -603,6 +644,12 @@
       "target_id": "control-bus-device-68",
       "signal": "serial_data",
       "address": 104
+    },
+    {
+      "source_id": "i2c2",
+      "target_id": "x100vi-touch-panel",
+      "signal": "serial_data",
+      "address": 85
     }
   ]
 }

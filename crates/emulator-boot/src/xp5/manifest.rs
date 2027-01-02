@@ -395,6 +395,26 @@ mod tests {
     }
 
     #[test]
+    fn x100vi_touch_panel_is_wired_to_i2c2_with_its_body_interrupt() {
+        let windows = windows("x100vi-131");
+        let bus = windows
+            .iter()
+            .find(|device| device.base == 0xff92_6000)
+            .expect("X100VI I2C port 2");
+        let targets = bus.options["targets"].as_array().unwrap();
+        let target = targets
+            .iter()
+            .find(|target| target["address"].as_integer() == Some(0x55))
+            .expect("the touch panel");
+        let part = &target["part"];
+        assert_eq!(part["kind"].as_str(), Some("register-touch-panel"));
+        assert_eq!(part["interrupt"].as_integer(), Some(102));
+        assert_eq!(part["width"].as_integer(), Some(900));
+        assert_eq!(part["height"].as_integer(), Some(600));
+        fujimod_emulator_xp5_board::board::i2c::build(bus.base, bus.size, &bus.options).unwrap();
+    }
+
+    #[test]
     fn xm5_boot_attaches_the_fuel_gauge_to_i2c1() {
         let state = BootState::for_firmware("xm5-130", None)
             .unwrap()

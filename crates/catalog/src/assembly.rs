@@ -819,6 +819,15 @@ pub enum PeripheralPart {
         /// (x, y) as (`width` - x, `height` - y).
         rotated: bool,
     },
+    /// Two-contact touch panel controller with one-byte commands on a control bus: the part
+    /// raises an interrupt for each report, and the host reads its status, then one record
+    /// per contact.
+    RegisterTouchPanel {
+        /// Contact coordinate domain, X in `0..width`.
+        width: u16,
+        /// Contact coordinate domain, Y in `0..height`.
+        height: u16,
+    },
     /// Lens image-stabilizer command and status protocol.
     Stabilizer {
         /// Supported command encodings.

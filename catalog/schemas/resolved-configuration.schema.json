@@ -25471,6 +25471,36 @@
         },
         {
           "additionalProperties": false,
+          "description": "Two-contact touch panel controller with one-byte commands on a control bus: the part\nraises an interrupt for each report, and the host reads its status, then one record\nper contact.",
+          "properties": {
+            "height": {
+              "description": "Contact coordinate domain, Y in `0..height`.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "register-touch-panel",
+              "type": "string"
+            },
+            "width": {
+              "description": "Contact coordinate domain, X in `0..width`.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Lens image-stabilizer command and status protocol.",
           "properties": {
             "commands": {
