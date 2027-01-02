@@ -58,6 +58,7 @@ const sideStorage = new Set([
   'X-S1',
   'GFX 50R',
   'GFX 50S',
+  'GFX50S II',
   'GFX100S',
   'GFX100 II',
   'GFX100RF',
@@ -79,6 +80,7 @@ const deepGrip = new Set([
   'X-H1',
   'X-H2',
   'X-H2S',
+  'GFX50S II',
   'GFX100S',
   'GFX100 II',
 ]);
