@@ -1618,6 +1618,36 @@ mod tests {
             channel: 11,
             value: 1999
         }));
+        for (diagonal, value) in [
+            ("focus_stick.up_right", 659),
+            ("focus_stick.up_left", 1328),
+            ("focus_stick.down_right", 1801),
+            ("focus_stick.down_left", 2410),
+        ] {
+            let stick = switches.transition(diagonal, "pressed").unwrap();
+            assert!(
+                stick.signals().unwrap().contains(&Signal::Analog {
+                    node: "adc".into(),
+                    channel: 14,
+                    value,
+                }),
+                "{diagonal}"
+            );
+            // The wire reads one direction at a time, and its idle sample once released.
+            assert!(
+                stick.transition("focus_stick.up", "pressed").is_err(),
+                "{diagonal}"
+            );
+            let centered = stick.transition(diagonal, "released").unwrap();
+            assert!(
+                centered.signals().unwrap().contains(&Signal::Analog {
+                    node: "adc".into(),
+                    channel: 14,
+                    value: 4095,
+                }),
+                "{diagonal}"
+            );
+        }
         let up = switches.transition("focus_stick.up", "pressed").unwrap();
         assert!(up.signals().unwrap().contains(&Signal::Analog {
             node: "adc".into(),

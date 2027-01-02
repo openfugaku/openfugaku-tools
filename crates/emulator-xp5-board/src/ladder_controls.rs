@@ -1381,6 +1381,50 @@ fn x100vi_extension(
         sample: midpoint(1887, 2111),
         basis: X100VI_BANDS.into(),
     });
+    // Focus-stick diagonals: scanner rows 98, 97, 95 and 93, whose bands fill the gaps between
+    // the catalog's four directions.
+    let stick = options
+        .ladders
+        .iter_mut()
+        .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 14 })
+        .ok_or("the X100VI catalog ladders lack ADC 14")?;
+    for (key, band_low, band_high, source) in [
+        (
+            Key::StickUpRight,
+            100,
+            1219,
+            "98 (8DIR_R_U): band [cfg3889, cfg3887]",
+        ),
+        (
+            Key::StickUpLeft,
+            1220,
+            1437,
+            "97 (8DIR_L_U): band [cfg388d, cfg388b]",
+        ),
+        (
+            Key::StickDownRight,
+            1680,
+            1922,
+            "95 (8DIR_R_D): band [cfg3895, cfg3893]",
+        ),
+        (
+            Key::StickDownLeft,
+            2215,
+            2605,
+            "93 (8DIR_L_D): band [cfg389d, cfg389b]",
+        ),
+    ] {
+        stick.rungs.push(ladders::Rung {
+            key,
+            band_low,
+            band_high,
+            sample: midpoint(band_low, band_high),
+            basis: format!(
+                "X100VI 1.31 scanner row {source} of the default configuration page, read in the \
+                 emulator from configuration RAM 0x7508000 after cfg_initialize."
+            ),
+        });
+    }
     let dial = |pins: [Pin; 2], basis: &str| ladders::QuadratureDial {
         outputs: ladders::QuadratureOutputs::Gpio { pins },
         rest_phase: 0,
@@ -1959,6 +2003,26 @@ fn extension_ids(
         "x100vi" => (
             &[
                 (
+                    Key::StickUpLeft,
+                    "focus_stick.up_left",
+                    "Focus stick up-left",
+                ),
+                (
+                    Key::StickUpRight,
+                    "focus_stick.up_right",
+                    "Focus stick up-right",
+                ),
+                (
+                    Key::StickDownLeft,
+                    "focus_stick.down_left",
+                    "Focus stick down-left",
+                ),
+                (
+                    Key::StickDownRight,
+                    "focus_stick.down_right",
+                    "Focus stick down-right",
+                ),
+                (
                     Key::RearPush,
                     "rear_command_dial.press",
                     "Rear command dial press",
@@ -2417,10 +2481,32 @@ mod tests {
                 .map(|rung| (rung.band_low, rung.band_high))
                 .unwrap()
         };
+        // The stick's eight directions tile its wire without a gap or an overlap.
+        let mut directions: Vec<_> = options
+            .ladders
+            .iter()
+            .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 14 })
+            .unwrap()
+            .rungs
+            .iter()
+            .map(|rung| (rung.band_low, rung.band_high, rung.key))
+            .collect();
+        directions.sort_by_key(|&(band_low, ..)| band_low);
+        assert_eq!(
+            directions,
+            [
+                (100, 1219, Key::StickUpRight),
+                (1220, 1437, Key::StickUpLeft),
+                (1438, 1679, Key::StickUp),
+                (1680, 1922, Key::StickDownRight),
+                (1923, 2214, Key::StickRight),
+                (2215, 2605, Key::StickDownLeft),
+                (2606, 3052, Key::StickLeft),
+                (3053, 3765, Key::StickDown),
+            ]
+        );
         assert_eq!(rung(Key::Menu), (3111, 3834));
         assert_eq!(rung(Key::Back), (2112, 2342));
-        assert_eq!(rung(Key::StickUp), (1438, 1679));
-        assert_eq!(rung(Key::StickDown), (3053, 3765));
         assert_eq!(rung(Key::Fn1), (3111, 3834));
         assert_eq!(rung(Key::Fn2), (3111, 3834));
         let pairs = |channel| {
