@@ -67,6 +67,7 @@ fn every_documented_camera_setting_uses_a_portable_type() {
         ("X100VI", "1.32"),
         ("X-T5", "4.20"),
         ("X-T30 II", "2.04"),
+        ("X-T30 III", "1.10"),
         ("X-H2", "5.20"),
     ] {
         let caps = Capabilities::documented(Identity {

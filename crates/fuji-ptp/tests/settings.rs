@@ -129,7 +129,10 @@ impl Transport for Camera {
                     let bank = self.slots.get_mut(&slot).unwrap();
                     let mut value = c.payload.to_vec();
                     if self.property == 0xd195
-                        && matches!(self.model.as_str(), "X-T50" | "X-M5" | "GFX100S")
+                        && matches!(
+                            self.model.as_str(),
+                            "X-T50" | "X-M5" | "GFX100S" | "X-T30 III"
+                        )
                     {
                         self.grain_writes.push(value[0]);
                         assert!((1..=5).contains(&value[0]));
@@ -1343,7 +1346,12 @@ fn xe5_slot_addressing_empty_name_and_write_qualification() {
 #[test]
 fn rollback_reconstructs_remembered_grain_and_checks_each_step() {
     block_on(async {
-        for (model, firmware) in [("X-T50", "1.32"), ("GFX100S", "2.13"), ("X-M5", "1.30")] {
+        for (model, firmware) in [
+            ("X-T50", "1.32"),
+            ("GFX100S", "2.13"),
+            ("X-M5", "1.30"),
+            ("X-T30 III", "1.10"),
+        ] {
             for (saved, seed, change, raw) in [(6, 2, "STRONG LARGE", 5), (7, 5, "WEAK SMALL", 2)] {
                 for reject_seed in [false, true] {
                     let mut camera = Camera::new();
@@ -1419,6 +1427,7 @@ fn bank_archives_stop_at_the_documented_slot_limit() {
             ("X-M5", "1.30", 4),
             ("GFX100S", "2.13", 6),
             ("X-T50", "1.31", 7),
+            ("X-T30 III", "1.10", 7),
         ] {
             let caps = Capabilities::documented(Identity {
                 model: model.into(),

@@ -481,7 +481,8 @@ Settings maps include X100VI 1.31/1.32, X-T5 4.00/4.20, X-H2 5.20 and
 narrower profiles for X-T30 II 2.04 and [X-E5 1.12](crates/fuji-ptp/SETTINGS.md#x-e5-112-custom-slots). GFX100RF measurements are read-only.
 The [X-T50](crates/fuji-ptp/XT50.md) has seven slots (1.31 read-only, 1.32
 limited writes). The [GFX100S 2.13 and X-M5 1.30](crates/fuji-ptp/BANK_REPORTS.md)
-have six and four respectively. These three profiles cover stored looks only.
+have six and four respectively. The [X-T30 III 1.10](crates/fuji-ptp/XT30III.md)
+has seven, with limited writes. These four profiles cover stored looks only.
 [X-S20](crates/fuji-ptp/XS20.md) exposes raw snapshots of advertised bank
 settings for C1 to C4 and names when advertised. Reading a slot changes the edit cursor.
 
