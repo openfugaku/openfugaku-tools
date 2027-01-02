@@ -156,6 +156,10 @@
       "label": "Diopter adjustment",
       "text": "Diopter adjustment"
     },
+    "diopter_adjustment": {
+      "label": "Diopter adjustment",
+      "text": "Diopter adjustment"
+    },
     "flash_pop_up_button": {
       "label": "Flash pop-up",
       "text": "Flash pop-up"
@@ -440,7 +444,15 @@
       "label": "Dial lock",
       "text": "Dial lock"
     },
+    "mode_dial_lock": {
+      "label": "Mode dial lock release",
+      "text": "Mode dial lock"
+    },
     "still_movie_mode_dial": {
+      "label": "Still / movie",
+      "text": "STILL/MOVIE"
+    },
+    "still_movie_switch": {
       "label": "Still / movie",
       "text": "STILL/MOVIE"
     },
@@ -516,11 +528,19 @@
       "label": "Fn3",
       "text": "Fn3"
     },
+    "fn4_button": {
+      "label": "Fn4",
+      "text": "Fn4"
+    },
     "iso_button": {
       "label": "ISO",
       "text": "ISO"
     },
     "secondary_monitor_backlight_button": {
+      "label": "Monitor backlight",
+      "text": "Monitor backlight"
+    },
+    "secondary_backlight_button": {
       "label": "Monitor backlight",
       "text": "Monitor backlight"
     },
