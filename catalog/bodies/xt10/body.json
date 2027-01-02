@@ -167,7 +167,7 @@
                   }
                 },
                 {
-                  "edge": "rising",
+                  "edge": "both",
                   "outputs": [
                     {
                       "Core": {
@@ -187,7 +187,7 @@
                     {
                       "Core": {
                         "core": 0,
-                        "line": 17
+                        "line": 14
                       }
                     }
                   ],
@@ -210,8 +210,9 @@
             "name": "acquisition_contacts",
             "windows": [],
             "model": {
-              "kind": "contact-actuator",
-              "gpio": "serial_gpio"
+              "kind": "contact-cam",
+              "gpio": "serial_gpio",
+              "release": "shutter_release"
             }
           },
           {
@@ -972,6 +973,7 @@
               "channels": "image_outputs",
               "frames": "live_image",
               "irq": 44,
+              "memory_outputs": "capture_32_memory_outputs",
               "routes": "imaging_routes"
             }
           },
@@ -997,6 +999,7 @@
               "channels": "image_outputs",
               "frames": "live_image",
               "irq": 45,
+              "memory_outputs": "capture_32_memory_outputs",
               "routes": "imaging_routes"
             }
           },
@@ -1058,6 +1061,8 @@
             "model": {
               "kind": "image-input",
               "edges": "capture_13_phase_edges",
+              "memory_outputs": "capture_32_memory_outputs",
+              "parameters": "capture_16_parameters",
               "phase_irqs": [
                 {
                   "core": 0,
@@ -1079,7 +1084,15 @@
               "readback_irq": {
                 "core": 0,
                 "line": 38
-              }
+              },
+              "comparator_outputs": [
+                "shutter_release",
+                null,
+                null,
+                null,
+                null,
+                null
+              ]
             }
           },
           {
@@ -2322,60 +2335,15 @@
           "image_outputs": "output-channels",
           "imaging_routes": "irq-routes",
           "release": "software-pulse",
+          "shutter_release": {
+            "logic-level": false
+          },
           "usb_cable": {
             "logic-level": false
           }
         }
       },
       "native_device_inputs": {
-        "acquisition_contacts": {
-          "kind": "contact-actuator",
-          "contacts": [
-            {
-              "port": 0,
-              "pin": 9
-            },
-            {
-              "port": 0,
-              "pin": 6
-            }
-          ],
-          "drive": [
-            {
-              "port": 1,
-              "pin": 1
-            },
-            {
-              "port": 1,
-              "pin": 2
-            }
-          ],
-          "initial_position": 0,
-          "positions": [
-            {
-              "contacts": [
-                true,
-                true
-              ],
-              "drive": 0
-            },
-            {
-              "contacts": [
-                false,
-                false
-              ],
-              "drive": 1
-            },
-            {
-              "contacts": [
-                true,
-                true
-              ],
-              "drive": 3
-            }
-          ],
-          "settle_ticks": 3000
-        },
         "adc": {
           "kind": "adc",
           "conversion_ticks": 4,
@@ -2573,7 +2541,9 @@
               "first_delay_ticks": null
             },
             "secondary": true,
-            "companion_secondary": true
+            "companion_secondary": true,
+            "gate_start_edges": true,
+            "raw_delay_lines": 3
           },
           "sensor_period_ticks": null,
           "raw_dma_ticks": 1000,
@@ -2752,7 +2722,8 @@
           ],
           "quadrature": false,
           "initial_phase": 0,
-          "capture_channel": null
+          "capture_channel": null,
+          "counts_per_tick": 2
         },
         "release": {
           "kind": "core-release",
@@ -2872,8 +2843,8 @@
       },
       "ticks_per_second": 12000000,
       "attachments": {
-        "contact_actuators": [
-          "acquisition-contacts"
+        "contact_cams": [
+          "xe2s-acquisition-contacts"
         ],
         "serial_part": [
           "banked-lens"
@@ -3782,6 +3753,14 @@
       "address": 28
     }
   },
+  "power_supply": {
+    "resource": "main_supply",
+    "hold_clock": "clocks",
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "card_slot": {
     "part_id": "sd-card",
     "connection_id": "sd-card-slot",
@@ -3863,6 +3842,18 @@
     }
   ],
   "connections": [
+    {
+      "id": "power",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 5,
+          "active_level": true
+        }
+      ]
+    },
     {
       "id": "sd-card-slot",
       "kind": "sd-card"
@@ -4131,7 +4122,7 @@
     "sd-card",
     "banked-lens",
     "x70-image-sensor",
-    "acquisition-contacts"
+    "xe2s-acquisition-contacts"
   ],
   "wiring": [
     {

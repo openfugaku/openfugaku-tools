@@ -1172,6 +1172,9 @@
       "location": "top",
       "manual_page": 22,
       "face": "ON/OFF",
+      "connection_ids": [
+        "power"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [

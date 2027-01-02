@@ -1817,8 +1817,14 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
 }
 
 #[test]
-fn exr2_construction_declares_the_xe2_still_chain() {
-    let prepared = prepare("xe2-411", &[]).unwrap();
+fn exr2_construction_declares_the_xe2_and_xt10_still_chains() {
+    for firmware in ["xe2-411", "xt10-131"] {
+        xe2s_still_chain(firmware);
+    }
+}
+
+fn xe2s_still_chain(firmware: &str) {
+    let prepared = prepare(firmware, &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
     for output in ["image_output_0", "image_output_1"] {
         assert_eq!(&model(&prepared, output)["memory_outputs"], readback);
@@ -1843,7 +1849,7 @@ fn exr2_construction_declares_the_xe2_still_chain() {
         model(&prepared, "peripheral_28_still_processor")["options"]["cfa"],
         model(&prepared, "peripheral_13_image_input")["options"]["cfa"]
     );
-    // The X-E2 shares the X-E2S's shutter contacts, so its charge cam takes
+    // These bodies have the X-E2S's shutter contacts, so the charge cam takes
     // the same attached part and is released by comparator 0.
     let cam = model(&prepared, "acquisition_contacts");
     assert_eq!(cam["kind"], "contact-cam");
@@ -1860,6 +1866,7 @@ fn exr2_construction_declares_the_xe2_still_chain() {
     // comparator 74 ms late and the first frame never exposes.
     let input = model(&prepared, "peripheral_13_image_input");
     assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
+    assert_eq!(input["options"]["clock"]["raw_delay_lines"], 3);
     assert_eq!(
         input["sensor"]["controls"]["options"]["synced_modes"],
         json!([0x0c, 0x2c])
