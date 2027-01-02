@@ -7,8 +7,8 @@
     "config": 368,
     "sram": 4293920768,
     "sram_size": 324,
-    "stack_bottom": 4293922816,
-    "stack_top": 4293926904
+    "stack_bottom": 4293921280,
+    "stack_top": 4293922808
   },
   "firmware": {
     "address": 8192,
