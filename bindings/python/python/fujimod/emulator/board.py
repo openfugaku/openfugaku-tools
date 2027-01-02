@@ -280,6 +280,7 @@ class Board:
         camera: str | PathLike[str] | None = None,
         access_point: Mapping[str, object] | None = None,
         phone: Mapping[str, object] | None = None,
+        card_timing: Mapping[str, object] | None = None,
         capability_reply: Sequence[int] | None = None,
         data_cache_checked: Sequence[Mapping[str, int]] = (),
         camera_settings: Mapping[str, str] | None = None,
@@ -332,6 +333,10 @@ class Board:
         ``phone`` is a virtual phone (its station ``address``) that joins the
         access point the camera serves, as a phone joins it for a companion
         app. Absence leaves no phone.
+
+        ``card_timing`` is how long the card in SD slot 1 of an XP5 run takes,
+        as the ``timing`` of an ``open_camera`` card; it alone inserts a blank
+        card. Absence keeps the SD host's fixed transfer time.
 
         ``capability_reply`` is an explicit 20-byte MT5931 capability body,
         needed before stock Wi-Fi initialization accepts command 0x80. It is a
@@ -404,6 +409,11 @@ class Board:
             if not isinstance(phone, Mapping):
                 raise TypeError("phone must be a mapping or None")
             phone_text = json.dumps(dict(phone))
+        card_timing_text = None
+        if card_timing is not None:
+            if not isinstance(card_timing, Mapping):
+                raise TypeError("card_timing must be a mapping or None")
+            card_timing_text = json.dumps(dict(card_timing))
         capability = None
         if capability_reply is not None:
             if isinstance(capability_reply, (str, bytes)):
@@ -449,6 +459,7 @@ class Board:
             camera=camera,
             access_point=access_point_text,
             phone=phone_text,
+            card_timing=card_timing_text,
             capability_reply=capability,
             data_cache_checked=[
                 (item["address"], item["address"] + item["size"])
@@ -542,7 +553,9 @@ class Board:
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
-        plus the rare `layout`, `transfer_ticks` and `initialization_fault`.
+        plus the rare `layout`, `transfer_ticks` and `initialization_fault`
+        of an EXR II card, and the `timing` and `data_faults` of an
+        X-Processor 5 card.
         `boot` is `stock`, `sd-card` or `autostart`; `hold`, `loader_image`
         (`{"path": ..., "sha256": ...}`) and `flash_image` open the emulator
         layer with a stock boot. With `run_to_rec` false, or for a firmware
@@ -1385,6 +1398,25 @@ class Session:
         return _json_object(
             json.loads(self._native_board().card_state(self._node(node)))
         )
+
+    def card_data_fault(self, node: str, fault: Mapping[str, object]) -> None:
+        """Declare a failure of the SD card's later multi-block transfers.
+
+        ``fault`` holds ``direction`` (``read`` or ``write``), ``sector`` (None
+        for each transfer's first), ``after_sectors``, ``occurrences``, and
+        optionally ``kind`` (``crc_error``, ``no_answer`` or
+        ``lost_completion``) and ``after_transfers``, the matching transfers
+        that still complete first. The SD host must be idle.
+        """
+        if not isinstance(fault, Mapping):
+            raise TypeError("fault must be a mapping")
+        self._native_board().card_data_fault(
+            self._node(node), json.dumps({"sector": None, **fault})
+        )
+
+    def card_clear_data_faults(self, node: str) -> None:
+        """Remove the data faults that have not occurred yet."""
+        self._native_board().card_clear_data_faults(self._node(node))
 
     def set_position(self, control_id: str, position: str) -> None:
         """Set a named physical control to one of its declared positions."""

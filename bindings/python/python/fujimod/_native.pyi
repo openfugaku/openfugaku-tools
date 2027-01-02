@@ -86,6 +86,7 @@ class emulator:
             camera: str | PathLike[str] | None = None,
             access_point: str | None = None,
             phone: str | None = None,
+            card_timing: str | None = None,
             capability_reply: bytes | None = None,
             data_cache_checked: Sequence[tuple[int, int]] = ...,
             camera_settings: Mapping[str, str] = ...,

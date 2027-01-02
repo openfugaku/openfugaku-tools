@@ -246,6 +246,99 @@ pub struct StorageCard {
     /// The modeled SD host's initialization fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initialization_fault: Option<CardInitializationFault>,
+    /// How long the card takes to answer, read, write and program. Omitted,
+    /// every command completes after the host's fixed transfer time, which is
+    /// far faster than a real card. X-Processor 5 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<CardTiming>,
+    /// Transfers that fail, declared from power-on. X-Processor 5 only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_faults: Vec<CardDataFault>,
+}
+
+/// The time a modeled SD card takes. Every pair is an inclusive range in
+/// guest microseconds, drawn uniformly from the seeded random stream; a pair
+/// of equal values is a fixed time, and no value may exceed ten seconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CardTiming {
+    /// Selects the random stream: one seed gives one sequence of times.
+    pub seed: u64,
+    /// From a command to its response.
+    pub command_us: [u64; 2],
+    /// From a read command's response to its first block.
+    pub read_access_us: [u64; 2],
+    /// Each 512-byte block of a read: 4 is 128 MB/s.
+    pub read_block_us: [u64; 2],
+    /// Each 512-byte block of a write.
+    pub write_block_us: [u64; 2],
+    /// Programming after a write's last block, before transfer complete.
+    pub write_busy_us: [u64; 2],
+    /// Writes in a thousand that end in a stall instead.
+    #[serde(default)]
+    pub write_stall_permille: u32,
+    /// Programming time of a stalled write.
+    #[serde(default)]
+    pub write_stall_us: [u64; 2],
+    /// Writes in a thousand after which the card collects garbage.
+    #[serde(default)]
+    pub gc_permille: u32,
+    /// Garbage collection time, which the next data transfer waits out.
+    #[serde(default)]
+    pub gc_us: [u64; 2],
+}
+
+/// How a transfer declared in [`CardDataFault`] fails. The firmware's own
+/// driver does the recovery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CardDataFaultKind {
+    /// The host reports a data CRC error at the failing sector.
+    #[default]
+    CrcError,
+    /// The card answers the command and goes silent at the failing sector:
+    /// no further data, no transfer complete and no error.
+    NoAnswer,
+    /// All the data moves, and then the transfer complete never comes.
+    LostCompletion,
+}
+
+/// The direction of a multi-block transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CardDataDirection {
+    Read,
+    Write,
+}
+
+/// Multi-block transfers of the card that fail.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CardDataFault {
+    /// Omitted, `crc_error`.
+    #[serde(default)]
+    pub kind: CardDataFaultKind,
+    pub direction: CardDataDirection,
+    /// Sector whose transfer fails. Omitted, each transfer's first sector.
+    #[serde(default)]
+    pub sector: Option<u32>,
+    /// Sectors after `sector` that still transfer before the failure.
+    #[serde(default)]
+    pub after_sectors: u32,
+    /// Matching transfers that fail, firmware retries included. Omitted, 1.
+    #[serde(default = "one")]
+    pub occurrences: u32,
+    /// Matching transfers that still complete before the first failure.
+    #[serde(default)]
+    pub after_transfers: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// How the modeled SD host fails a card's initialization.
@@ -275,6 +368,8 @@ impl Default for StorageCard {
             layout: None,
             transfer_ticks: None,
             initialization_fault: None,
+            timing: None,
+            data_faults: Vec::new(),
         }
     }
 }

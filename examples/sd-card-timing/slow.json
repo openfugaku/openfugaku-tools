@@ -1,0 +1,8 @@
+{
+  "seed": 1,
+  "command_us": [5, 50],
+  "read_access_us": [200, 1000],
+  "read_block_us": [20, 28],
+  "write_block_us": [46, 56],
+  "write_busy_us": [500, 4000]
+}

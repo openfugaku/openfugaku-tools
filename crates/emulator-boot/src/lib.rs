@@ -1277,6 +1277,14 @@ pub fn open_request(
     {
         return Err("SD card options apply only to EXR II runs".into());
     }
+    if path != StartupPath::Xp5
+        && request
+            .cards
+            .values()
+            .any(|card| card.timing.is_some() || !card.data_faults.is_empty())
+    {
+        return Err("SD card timing and data faults apply only to XP5 runs".into());
+    }
     if !request.data_cache_checked.is_empty() && path != StartupPath::Exr2 {
         return Err("data-cache checks apply only to EXR II runs".into());
     }

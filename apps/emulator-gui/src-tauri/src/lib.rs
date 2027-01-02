@@ -257,10 +257,8 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                         cards.insert(
                             1u8,
                             fujimod_emulator_boot::media::CardInsert {
-                                present: true,
-                                write_protected: false,
-                                image: None,
                                 files,
+                                ..Default::default()
                             },
                         );
                     }

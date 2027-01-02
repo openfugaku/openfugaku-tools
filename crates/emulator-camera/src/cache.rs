@@ -483,6 +483,17 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
             })?;
             part(&bytes);
         }
+        for (name, value) in [
+            ("card-timing", serde_json::to_vec(&card.timing)),
+            ("card-data-faults", serde_json::to_vec(&card.data_faults)),
+        ] {
+            part(name.as_bytes());
+            part(
+                &value.map_err(|failure| {
+                    OpenError::at(Stage::BootRom, format!("{name}: {failure}"))
+                })?,
+            );
+        }
         match &card.contents {
             CardContents::Image(path) => {
                 part(b"card-image");

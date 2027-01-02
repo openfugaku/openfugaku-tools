@@ -291,6 +291,42 @@ mod tests {
         );
     }
     #[test]
+    fn a_card_timing_and_declared_faults_reach_the_slot_host() {
+        let assets = BTreeMap::from([("setup".into(), vec![0x12, 0x34])]);
+        let host = |extra: &str| {
+            DeviceWindow {
+            base: 0xffd00000,
+            size: 0x1e0,
+            kind: "sdhci".into(),
+            domain: None,
+            options: toml::from_str(&format!(
+                "[controller]\nbase=4291821568\nprotocol='sdhc'\ntransfer_ticks=4\nclock_ticks=2\nrca=1\nram_bytes=4294967296\n{extra}"
+            ))
+            .unwrap(),
+        }
+        };
+        let latency = |block: &str| {
+            format!(
+                "[controller.latency]\nseed=1\nticks_per_us=1000\ncommand_us=[1,2]\nread_access_us=[1,2]\nread_block_us=[4,4]\nwrite_block_us={block}\nwrite_busy_us=[1,2]\n"
+            )
+        };
+        let fault = |occurrences: u32| {
+            format!(
+                "[[controller.data_faults]]\nkind='no_answer'\ndirection='write'\nafter_sectors=0\noccurrences={occurrences}\n"
+            )
+        };
+        let register = |extra: &str| {
+            let mut media = resolve(vec![input()], &assets).unwrap();
+            let pins = Pins::shared();
+            register(&mut DeviceGraph::new(), &host(extra), &mut media, &pins)
+        };
+        register(&(latency("[48,52]") + &fault(1))).unwrap();
+        let error = register(&latency("[52,48]")).unwrap_err();
+        assert!(error.contains("write_block_us"), "{error}");
+        let error = register(&fault(0)).unwrap_err();
+        assert!(error.contains("occurrences"), "{error}");
+    }
+    #[test]
     fn card_detect_gpio_follows_slot_presence_and_polarity() {
         let assets = BTreeMap::from([("setup".into(), vec![0x12, 0x34])]);
         let host = |detect: &str| {

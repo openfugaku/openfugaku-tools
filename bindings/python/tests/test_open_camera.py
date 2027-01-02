@@ -392,3 +392,26 @@ def test_open_camera_takes_a_phone() -> None:
         Board.open_camera(body="x70", phone="phone")  # ty: ignore[invalid-argument-type]  # deliberately invalid
     with pytest.raises(Exception, match="no-such-body|body"):
         Board.open_camera(body="no-such-body", phone={"address": [2, 0, 0, 0, 0, 2]})
+
+
+def test_open_camera_takes_a_card_timing_and_declared_faults() -> None:
+    """They reach the native description, which names a field it cannot read."""
+    timing = {
+        "seed": 1,
+        "command_us": [20, 60],
+        "read_access_us": [200, 900],
+        "read_block_us": [12, 14],
+        "write_block_us": [48, 52],
+        "write_busy_us": [500, 4000],
+    }
+    fault = {"kind": "no_answer", "direction": "write", "occurrences": 2}
+    with pytest.raises(Exception, match="no-such-body"):
+        Board.open_camera(
+            body="no-such-body", sd_card={"timing": timing, "data_faults": [fault]}
+        )
+    with pytest.raises(Exception, match=r"sd_card.*timing"):
+        Board.open_camera(body="xe5", sd_card={"timing": {**timing, "write_us": 1}})
+    with pytest.raises(Exception, match=r"sd_card.*data_faults"):
+        Board.open_camera(
+            body="xe5", sd_card={"data_faults": [{**fault, "kind": "slow"}]}
+        )

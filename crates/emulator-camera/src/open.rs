@@ -19,7 +19,10 @@ use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs};
 use fujimod_catalog_controls::{BootCombination, BootMode, PhysicalControls};
 use fujimod_catalog_remote::{Facts, Selection};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::{RunAudioInputProfile, RunFaceResultProfile};
+use fujimod_catalog_run_inputs::{
+    RunAudioInputProfile, RunFaceResultProfile,
+    camera::{CardDataFault, CardTiming},
+};
 use fujimod_emulator_boot::{self as boot, BootRomUse, Camera, CardLayout, StartupPath};
 use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_devices::parts::{nand::Nand, sd_card::Card as CardMedium};
@@ -144,6 +147,10 @@ pub struct Card {
     /// The modeled SD host's initialization fault, as the device model names
     /// it; none otherwise.
     pub initialization_fault: Option<serde_json::Value>,
+    /// How long the card takes; the host's fixed transfer time when absent.
+    pub timing: Option<CardTiming>,
+    /// Transfers that fail, declared from power-on.
+    pub data_faults: Vec<CardDataFault>,
 }
 
 impl Default for Card {
@@ -155,6 +162,8 @@ impl Default for Card {
             layout: None,
             transfer_ticks: None,
             initialization_fault: None,
+            timing: None,
+            data_faults: Vec::new(),
         }
     }
 }
@@ -916,6 +925,19 @@ fn check_cards(
                 "card layout, transfer ticks and initialization faults are modeled for EXR II only, not {processor}"
             )));
         }
+        if card.timing.is_some() || !card.data_faults.is_empty() {
+            if path != StartupPath::Xp5 {
+                return Err(refuse(format!(
+                    "a card's timing and data faults are options of X-Processor 5 only, not {processor}"
+                )));
+            }
+            if !card.present {
+                return Err(refuse(format!(
+                    "the {} is absent, so it has no timing or data faults",
+                    slot.name()
+                )));
+            }
+        }
         if card.layout.is_some() && !card.present {
             return Err(refuse("a card layout needs the card present".into()));
         }
@@ -1178,6 +1200,8 @@ fn card_insert(card: &Card) -> boot::media::CardInsert {
         write_protected: card.write_protected,
         image,
         files,
+        timing: card.timing.clone(),
+        data_faults: card.data_faults.clone(),
     }
 }
 
