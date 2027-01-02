@@ -1156,8 +1156,8 @@ pub struct SelectiveColour {
     pub family: [usize; 6],
     /// The scale of each node's row, Q8 of the family's Weak shape.
     pub scale: [u32; 6],
-    /// The six node rows as decoded (`codes[3]`, `primary[4]`, `secondary[4]`), in the sorted
-    /// node order (each row with its own boundary).
+    /// The six node rows as decoded (`codes[3]`, `primary[4]`, `secondary[4]`), already in
+    /// ascending hue-node order, independent of the raw boundary-word order.
     pub rows: [[i32; 11]; 6],
     /// The two tint halfwords (`0xffd081a4`): carried for the log, not part of the law.
     pub tint: [u32; 2],
@@ -3979,6 +3979,39 @@ mod tests {
         let selective = selective_of(&words).expect("a scaled Weak row is valid");
         assert_eq!(selective.bounds[4..], [286 * 64, 347 * 64]);
         assert_eq!(selective.scale, [256, 512, 512, 256, 64, 256]);
+    }
+
+    /// Sorting the boundary words must not change actual rendered output when rows differ.
+    #[test]
+    fn selective_colour_output_matches_canonical_boundary_order() {
+        let mut swapped = selective_words();
+        swapped.insert(SELECTIVE_PRIMARY + 32, (-57i32 as u32 & 0x7ff) << 16);
+        swapped.insert(SELECTIVE_PRIMARY + 36, 0);
+        swapped.insert(SELECTIVE_SECONDARY + 32, 36 << 16 | 32);
+        swapped.insert(SELECTIVE_SECONDARY + 36, 0);
+        let mut canonical = swapped.clone();
+        canonical.insert(SELECTIVE_BOUNDS + 8, 347 << 16 | 286);
+        let swapped = selective_of(&swapped).expect("traced boundary order");
+        let canonical = selective_of(&canonical).expect("ascending boundary order");
+        let original = selective_of(&selective_words()).expect("equal rows");
+        let mut changed = 0;
+        for y in [0, 32, 96, 160, 255] {
+            for cb in (0..=255).step_by(2) {
+                for cr in (0..=255).step_by(2) {
+                    let actual = swapped.apply([y, cb, cr]);
+                    assert_eq!(actual, canonical.apply([y, cb, cr]), "{y}, {cb}, {cr}");
+                    assert_eq!((actual[1], actual[2]), (cb, cr));
+                    assert!((0..=y).contains(&actual[0]));
+                    if (cb, cr) == (128, 128) {
+                        assert_eq!(actual[0], y);
+                    }
+                    if actual != original.apply([y, cb, cr]) {
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        assert!(changed > 0, "the unequal row fixture must affect output");
     }
 
     /// The stage is inert without its enable, outside the node law, or when a node row is not a
