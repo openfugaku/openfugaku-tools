@@ -14,6 +14,7 @@ import { cameraProgress } from '../ui/catalog-progress';
 import { phases, stepPassed, outcomeLabel, type FirmwareProgress } from '../ui/camera-progress';
 import { illustration } from '../ui/cameras';
 import '../ui/feature-hover-card.css';
+import { CameraNote } from './CameraNote';
 import { bodyFeatures, features } from './features';
 import { latestReleasePath, type Body } from './routes';
 import './body.css';
@@ -349,6 +350,7 @@ export default function BodyPage(props: { body: Body }) {
                   </a>
                 </Show>
               </div>
+              <CameraNote model={model} />
               {emulator}
               <div class="body-results">
                 <Progress progress={progress} />

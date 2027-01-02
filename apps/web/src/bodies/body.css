@@ -513,3 +513,16 @@
     font-size: 12px;
   }
 }
+.camera-note {
+  max-width: 600px;
+  margin-bottom: 12px;
+  color: #d1d1d6;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.camera-note > time {
+  color: var(--dim);
+}
+.camera-note p {
+  margin: 1em 0 0;
+}

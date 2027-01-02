@@ -44,37 +44,11 @@ function UnderConstruction() {
   );
 }
 
-function MarianNote() {
-  return (
-    <article class="contributor-note" aria-label="A note from Marian">
-      <time datetime="2027-01-02">January 2, 2027</time>
-      <p>
-        The X-T20 is now officially available on Fujimod! Featuring most of the mods that are
-        available on the X70, it also debuts a completely reworked playback, RAW and recipe editors
-        that show adjustments live, and other UI refinements.
-      </p>
-      <p>
-        Thank you to wuglenn, who polished the menus and playback, wrote many of the on-camera
-        guides and fixed a long list of bugs. Thank you to Jake for starting Fujimod, to
-        Christopher, heytchap and rockmanx7 for their work on it, and to everyone who tested the
-        early builds: sawd, bara, AJ, MattyK, m_hapiss, alan_tta, xanflorp, Eloren1, Flozam and
-        funnydem0n.
-      </p>
-      <p class="note-signature">
-        Happy new year!
-        <br />
-        Marian
-      </p>
-    </article>
-  );
-}
-
 export function ReleasePersonalNote(props: { data?: SiteReleaseData }) {
   const data = () => props.data ?? releaseData();
   const version = () => data().current?.version ?? '0.0.1';
   return (
     <Show when={!newerThan('0.3.0', version())} fallback={<PreviousNote data={data()} />}>
-      <MarianNote />
       <article class="release-personal-note" aria-label="A note from Jake">
         <time datetime="2026-12-16">December 16, 2026</time>
         <p>
