@@ -310,6 +310,25 @@ fn x100vi_control_links_claim_the_function_buttons() {
 }
 
 #[test]
+fn x100vi_control_links_claim_the_shutter_and_sensitivity_dials() {
+    use fujimod_catalog_controls::InputTarget;
+    let loaded = validated_control_links("x100vi", "1.31");
+    for (rows, control) in [
+        (32..=47, "shutter_speed_dial"),
+        (48..=70, "sensitivity_dial"),
+    ] {
+        for row in rows {
+            let id = format!("row-{row}");
+            let input = loaded.inputs.iter().find(|input| input.id == id).unwrap();
+            assert!(
+                matches!(&input.target, InputTarget::Control { control_id } if control_id == control),
+                "{id}"
+            );
+        }
+    }
+}
+
+#[test]
 fn x100f_control_links_resolve_shutter_buttons_and_focus_controls() {
     use fujimod_catalog_controls::{ElectricalInput, facts::GpioScanner};
 

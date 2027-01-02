@@ -102,6 +102,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
     let mut options = ladders::Options {
         ladders,
         dials: Vec::new(),
+        stacked_dials: Vec::new(),
         coded_dials: Vec::new(),
         switches: Vec::new(),
         gpio_switches: Vec::new(),
@@ -1421,39 +1422,36 @@ pressing it switches the front command dial function and holding opens COMMAND D
     ];
     // Aperture ring (ADC 3) and exposure compensation dial (ADC 7): scanner rows 71..90 and
     // 12..31, thresholds from the configuration halfwords the rows name (1.31 default page).
-    let mut dial = |name: &str, aliases: &[&str], channel: u8, entries: &[(&str, u16, u16)]| {
-        let idle = adc_sample(inputs, channel)?;
-        let mut positions = positions(
-            &entries
-                .iter()
-                .map(|&(label, low, high)| (label, &[][..], low, high, false))
-                .collect::<Vec<_>>(),
-        );
-        // Installing the panel replays the initial pose: keep the run's declared level.
-        if let Some(position) = positions
-            .iter_mut()
-            .find(|position| (position.band_low..=position.band_high).contains(&idle))
-        {
-            position.sample = idle;
-        }
-        options.dials.push(ladders::PositionDial {
-            name: name.into(),
-            aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
-            channel,
-            positions,
-            basis: "Scanner rows 71..90 (aperture ring, ADC 3) and 12..31 (exposure compensation, ADC 7): \
-thresholds are the u16 pairs the rows name in the official 1.31 default configuration page (read in the emulator \
-from configuration RAM 0x7508000 after cfg_initialize; all 40 band rows match), read by the \
-scanner against the ADC channel. Only the labelled debug keys (I-M_*, E-D*) come from the catalog; \
-unlabelled steps use the standard third-stop series and are not measured."
-                .into(),
-        });
-        Ok::<(), String>(())
-    };
+    let mut dial =
+        |name: &str, aliases: &[&str], channel: u8, basis: &str, entries: &[(&str, u16, u16)]| {
+            let idle = adc_sample(inputs, channel)?;
+            let mut positions = positions(
+                &entries
+                    .iter()
+                    .map(|&(label, low, high)| (label, &[][..], low, high, false))
+                    .collect::<Vec<_>>(),
+            );
+            // Installing the panel replays the initial pose: keep the run's declared level.
+            if let Some(position) = positions
+                .iter_mut()
+                .find(|position| (position.band_low..=position.band_high).contains(&idle))
+            {
+                position.sample = idle;
+            }
+            options.dials.push(ladders::PositionDial {
+                name: name.into(),
+                aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+                channel,
+                positions,
+                basis: basis.into(),
+            });
+            Ok::<(), String>(())
+        };
     dial(
         "aperture",
         &["aperture_ring", "ring"],
         3,
+        X100VI_RING_AND_EV_BANDS,
         &[
             ("A", 0, 300),
             ("16", 301, 505),
@@ -1481,6 +1479,7 @@ unlabelled steps use the standard third-stop series and are not measured."
         "ev",
         &["exposure"],
         7,
+        X100VI_RING_AND_EV_BANDS,
         &[
             ("C", 100, 300),
             ("+3", 301, 505),
@@ -1504,6 +1503,82 @@ unlabelled steps use the standard third-stop series and are not measured."
             ("-3", 3998, 4095),
         ],
     )?;
+    // Shutter-speed dial (ADC 13) and the sensitivity dial (ADC 12) lifted and turned on it. The
+    // sensitivity positions are listed in band order, named for the shutter dial at A.
+    dial(
+        "ss",
+        &["shutter"],
+        13,
+        X100VI_SHUTTER_BANDS,
+        &[
+            ("B", 100, 326),
+            ("T", 327, 563),
+            ("1", 564, 797),
+            ("2", 798, 1029),
+            ("4", 1030, 1260),
+            ("8", 1261, 1492),
+            ("15", 1493, 1724),
+            ("30", 1725, 1958),
+            ("60", 1959, 2194),
+            ("125", 2195, 2433),
+            ("250", 2434, 2676),
+            ("500", 2677, 2924),
+            ("1000", 2925, 3178),
+            ("2000", 3179, 3438),
+            ("4000", 3439, 3707),
+            ("A", 3708, 4095),
+        ],
+    )?;
+    dial(
+        "iso",
+        &[],
+        12,
+        X100VI_ISO_BANDS,
+        &[
+            ("A", 100, 249),
+            ("C", 250, 420),
+            ("12800", 421, 590),
+            ("10000", 591, 760),
+            ("8000", 761, 930),
+            ("6400", 931, 1100),
+            ("5000", 1101, 1270),
+            ("4000", 1271, 1439),
+            ("3200", 1440, 1609),
+            ("2500", 1610, 1779),
+            ("2000", 1780, 1949),
+            ("1600", 1950, 2119),
+            ("1250", 2120, 2290),
+            ("1000", 2291, 2460),
+            ("800", 2461, 2631),
+            ("640", 2632, 2802),
+            ("500", 2803, 2974),
+            ("400", 2975, 3146),
+            ("320", 3147, 3319),
+            ("250", 3320, 3492),
+            ("200", 3493, 3665),
+            ("160", 3666, 3839),
+            ("125", 3840, 4095),
+        ],
+    )?;
+    options.stacked_dials.push(ladders::StackedDial {
+        dial: "iso".into(),
+        base: "ss".into(),
+        // One band per shutter position, and one more from 4000 to A, which completes the turn.
+        steps: (7..22).chain([0]).collect(),
+        basis: X100VI_ISO_BANDS.into(),
+    });
+    // The other spellings the X-T5's dials accept.
+    for dial in &mut options.dials {
+        for position in &mut dial.positions {
+            position.aliases = match (dial.name.as_str(), position.label.as_str()) {
+                ("ss" | "iso", "A") => vec!["AUTO".into()],
+                ("iso", "C") => vec!["CMD".into(), "COMMAND".into()],
+                ("ss", "1") => vec!["1S".into()],
+                ("ss", speed) if speed.parse::<u16>().is_ok() => vec![format!("1/{speed}")],
+                _ => continue,
+            };
+        }
+    }
     // Focus-mode selector (S/C/M lever) and Q share ADC 2: the 1.31 scanner rows 100..102
     // (MF_AF_C, MF_AF_A, MF_AF_M) and 104 (Q) are callbacks 0x14dcee8, 0x14dce78, 0x14dce08 and
     // 0x14dcd74, which all compare the u16 in ADC slot 0x20dec68 + 2*2 with halfword pairs of
@@ -1598,6 +1673,24 @@ configuration RAM 0x7508000 after cfg_initialize."
     }
     Ok(())
 }
+
+const X100VI_RING_AND_EV_BANDS: &str = "Scanner rows 71..90 (aperture ring, ADC 3) and 12..31 \
+(exposure compensation, ADC 7): \
+thresholds are the u16 pairs the rows name in the official 1.31 default configuration page (read in the emulator \
+from configuration RAM 0x7508000 after cfg_initialize; all 40 band rows match), read by the \
+scanner against the ADC channel. Only the labelled debug keys (I-M_*, E-D*) come from the catalog; \
+unlabelled steps use the standard third-stop series and are not measured.";
+
+const X100VI_SHUTTER_BANDS: &str = "X100VI 1.31 0x14ddd24 finds the ADC 13 sample (slot 0x20dec82) among the \
+16 halfword pairs from tag 0x36a0 of the default configuration page (read in the emulator from configuration RAM \
+0x7508000 after cfg_initialize) and stores the band, from 1, at 0x1cb7fd4. Callback 0x14dc094 of scanner rows \
+32..47 looks it up in table 0x1a23598 (physical keys 44..59). Labels follow the rows' debug keys, S-B to S-A.";
+
+const X100VI_ISO_BANDS: &str = "X100VI 1.31 0x14ddd24 finds the ADC 12 sample (slot 0x20dec80) among the 23 \
+halfword pairs from tag 0x3748 of the default configuration page and stores the band, from 1, at 0x1cb7fd0. \
+Callback 0x14dc0c8 of scanner rows 48..70 adds the shutter band to it, less two and modulo 23, one more with the \
+shutter dial at A (band 16), as the index into table 0x1a23538 (physical keys 60..82). Labels follow the rows' \
+debug keys where they have one; 125, 160 and C (events 20505, 20506 and 20528) were read on the shooting screen.";
 
 const X100VI_FOCUS_BANDS: &str = "X100VI 1.31 scanner rows 100..102 (focus-mode selector) and 104 (Q), \
 callbacks 0x14dcee8, 0x14dce78, 0x14dce08 and 0x14dcd74 read ADC slot 0x20dec68 + 2*2 against \
@@ -1973,6 +2066,8 @@ fn extension_ids(
                 ("aperture", "aperture_ring"),
                 ("ev", "exposure_compensation_dial"),
                 ("focus", "focus_mode_selector"),
+                ("iso", "sensitivity_dial"),
+                ("ss", "shutter_speed_dial"),
             ],
         ),
         "xh2" => (
@@ -2470,8 +2565,11 @@ mod tests {
             .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 2 })
             .unwrap();
         assert_eq!(quick.sets.len(), 2);
-        // Bands tile 0..=4095 (EV from 100) without gaps and hold their samples.
-        for dial in [ring, ev] {
+        let (shutter, iso) = (dial("ss"), dial("iso"));
+        assert_eq!((shutter.channel, shutter.positions.len()), (13, 16));
+        assert_eq!((iso.channel, iso.positions.len()), (12, 23));
+        // Bands tile 0..=4095 (from 100 except the ring) without gaps and hold their samples.
+        for dial in [ring, ev, shutter, iso] {
             for pair in dial.positions.windows(2) {
                 assert_eq!(pair[0].band_high + 1, pair[1].band_low);
             }
@@ -2480,6 +2578,44 @@ mod tests {
             }
             assert_eq!(dial.positions.last().unwrap().band_high, 4095);
         }
+    }
+
+    #[test]
+    fn x100vi_dials_accept_the_spellings_of_the_xt5() {
+        let options = |id| {
+            ladders(&ResolvedConfiguration::bundled(id).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        let (x100vi, xt5) = (options("x100vi-131"), options("xt5-431"));
+        for name in ["ss", "iso"] {
+            let find = |options: &ladders::Options| {
+                let dial = options.dials.iter().find(|dial| dial.name == name);
+                dial.unwrap().positions.clone()
+            };
+            let known = find(&xt5);
+            for position in find(&x100vi) {
+                let other = known.iter().find(|p| p.label == position.label).unwrap();
+                assert_eq!(position.aliases, other.aliases, "{name} {}", position.label);
+            }
+        }
+    }
+
+    #[test]
+    fn stacked_dials_name_two_free_dials_and_a_step_for_each_base_position() {
+        let options = ladders(&ResolvedConfiguration::bundled("x100vi-131").unwrap())
+            .unwrap()
+            .unwrap();
+        let refused = |change: fn(&mut ladders::Options)| {
+            let mut options = options.clone();
+            change(&mut options);
+            options.validate().unwrap_err()
+        };
+        assert!(refused(|o| o.stacked_dials[0].base = "drive".into()).contains("not declared"));
+        assert!(refused(|o| o.stacked_dials[0].base = "iso".into()).contains("stacked twice"));
+        assert!(refused(|o| o.stacked_dials[0].dial = "focus".into()).contains("key ladder"));
+        assert!(refused(|o| o.stacked_dials[0].steps[15] = 23).contains("one step inside"));
+        assert!(refused(|o| o.stacked_dials[0].steps.truncate(15)).contains("one step inside"));
     }
 
     #[test]

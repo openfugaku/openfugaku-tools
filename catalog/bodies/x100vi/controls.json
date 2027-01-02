@@ -749,6 +749,303 @@
         "endless": true
       }
     },
+    "sensitivity_dial": {
+      "name": "Sensitivity dial",
+      "location": "top",
+      "manual_page": 91,
+      "short_name": "ISO",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "C",
+          "label": "C"
+        },
+        {
+          "id": "125",
+          "label": "125"
+        },
+        {
+          "id": "160",
+          "label": "160"
+        },
+        {
+          "id": "200",
+          "label": "200"
+        },
+        {
+          "id": "250",
+          "label": "250"
+        },
+        {
+          "id": "320",
+          "label": "320"
+        },
+        {
+          "id": "400",
+          "label": "400"
+        },
+        {
+          "id": "500",
+          "label": "500"
+        },
+        {
+          "id": "640",
+          "label": "640"
+        },
+        {
+          "id": "800",
+          "label": "800"
+        },
+        {
+          "id": "1000",
+          "label": "1000"
+        },
+        {
+          "id": "1250",
+          "label": "1250"
+        },
+        {
+          "id": "1600",
+          "label": "1600"
+        },
+        {
+          "id": "2000",
+          "label": "2000"
+        },
+        {
+          "id": "2500",
+          "label": "2500"
+        },
+        {
+          "id": "3200",
+          "label": "3200"
+        },
+        {
+          "id": "4000",
+          "label": "4000"
+        },
+        {
+          "id": "5000",
+          "label": "5000"
+        },
+        {
+          "id": "6400",
+          "label": "6400"
+        },
+        {
+          "id": "8000",
+          "label": "8000"
+        },
+        {
+          "id": "10000",
+          "label": "10000"
+        },
+        {
+          "id": "12800",
+          "label": "12800"
+        }
+      ],
+      "default_function": "Lift and rotate the shutter speed dial to set sensitivity; A selects automatic sensitivity and C lets the front command dial select sensitivity from 64 to 51200.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_A"
+              },
+              "asserted": true
+            },
+            {
+              "id": "C",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-65"
+              },
+              "asserted": true
+            },
+            {
+              "id": "125",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-63"
+              },
+              "asserted": true
+            },
+            {
+              "id": "160",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-62"
+              },
+              "asserted": true
+            },
+            {
+              "id": "200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200"
+              },
+              "asserted": true
+            },
+            {
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "320",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400"
+              },
+              "asserted": true
+            },
+            {
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "640",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1250",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1600",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2500",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "3200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200"
+              },
+              "asserted": true
+            },
+            {
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "5000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "6400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400"
+              },
+              "asserted": true
+            },
+            {
+              "id": "8000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400_1_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "10000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400_2_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "12800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I12800"
+              },
+              "asserted": true
+            }
+          ]
+        },
+        "endless": true
+      }
+    },
     "shutter_button": {
       "name": "Shutter button",
       "location": "top",
@@ -780,15 +1077,217 @@
         }
       }
     },
-    "shutter_speed_sensitivity_dial": {
-      "name": "Shutter speed dial/Sensitivity dial",
+    "shutter_speed_dial": {
+      "name": "Shutter speed dial",
       "location": "top",
       "manual_page": 7,
-      "short_name": "SPEED ISO",
+      "short_name": "SPEED",
       "assignable": false,
       "pushable": false,
-      "default_function": "Rotate to set shutter speed. Lift and rotate to set sensitivity; A selects automatic sensitivity and C lets the front command dial select sensitivity from 64 to 51200.",
-      "mechanical": false
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "4000",
+          "label": "4000"
+        },
+        {
+          "id": "2000",
+          "label": "2000"
+        },
+        {
+          "id": "1000",
+          "label": "1000"
+        },
+        {
+          "id": "500",
+          "label": "500"
+        },
+        {
+          "id": "250",
+          "label": "250"
+        },
+        {
+          "id": "125",
+          "label": "125"
+        },
+        {
+          "id": "60",
+          "label": "60"
+        },
+        {
+          "id": "30",
+          "label": "30"
+        },
+        {
+          "id": "15",
+          "label": "15"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "T",
+          "label": "T"
+        },
+        {
+          "id": "B",
+          "label": "B"
+        }
+      ],
+      "default_function": "Rotate to set shutter speed; A selects automatic shutter speed, T selects time exposure, and B selects bulb exposure.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-A"
+              },
+              "asserted": true
+            },
+            {
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4000"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2000"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1000"
+              },
+              "asserted": true
+            },
+            {
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/500"
+              },
+              "asserted": true
+            },
+            {
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/250"
+              },
+              "asserted": true
+            },
+            {
+              "id": "125",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/125"
+              },
+              "asserted": true
+            },
+            {
+              "id": "60",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/60"
+              },
+              "asserted": true
+            },
+            {
+              "id": "30",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/30"
+              },
+              "asserted": true
+            },
+            {
+              "id": "15",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/15"
+              },
+              "asserted": true
+            },
+            {
+              "id": "8",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8"
+              },
+              "asserted": true
+            },
+            {
+              "id": "4",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1"
+              },
+              "asserted": true
+            },
+            {
+              "id": "T",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-T"
+              },
+              "asserted": true
+            },
+            {
+              "id": "B",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-B"
+              },
+              "asserted": true
+            }
+          ]
+        }
+      }
     },
     "touchscreen": {
       "name": "Touch screen",

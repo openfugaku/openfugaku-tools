@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     keys::Key,
-    ladders::{CommandDial, Ladder, Options, PositionDial, Wire},
+    ladders::{CommandDial, Ladder, Options, PositionDial, StackedDial, Wire},
 };
 use fujimod_emulator_devices::parts::{
     pins::Pin,
@@ -279,6 +279,69 @@ fn ladder_circuit(
     })
 }
 
+/// The circuit of two dials on one shaft: every pair of positions sets both wires.
+fn stacked_circuit(
+    stack: &StackedDial,
+    options: &Options,
+    names: &Names,
+    nodes: &Nodes,
+    idle: &Idle<'_>,
+    controls: &mut Vec<Control>,
+) -> Result<Circuit, String> {
+    let find = |name: &str| -> Result<(&PositionDial, u16), String> {
+        let dial = options
+            .dials
+            .iter()
+            .find(|dial| dial.name == name)
+            .ok_or_else(|| format!("dial {name} is not declared"))?;
+        let sample = *idle
+            .adc
+            .get(usize::from(dial.channel))
+            .ok_or_else(|| format!("the ADC has no channel {}", dial.channel))?;
+        Ok((dial, sample))
+    };
+    let (base, base_sample) = find(&stack.base)?;
+    let (dial, dial_sample) = find(&stack.dial)?;
+    let base_control = dial_control(base, names, base_sample)?;
+    let mut control = dial_control(dial, names, dial_sample)?;
+    let count = dial.positions.len();
+    // `dial_control` names the band the wire reads; the position is that band turned on by the
+    // base's steps.
+    let start = |control: &Control| {
+        control
+            .positions
+            .iter()
+            .position(|label| *label == control.initial)
+            .unwrap()
+    };
+    control.initial = dial.positions[(start(&control) + stack.steps[start(&base_control)]) % count]
+        .label
+        .clone();
+    let reads = |dial: &PositionDial, band: usize| Signal::Analog {
+        node: nodes.adc.clone(),
+        channel: usize::from(dial.channel),
+        value: dial.positions[band].sample,
+    };
+    let mut cases = Vec::new();
+    for (at, base_position) in base.positions.iter().enumerate() {
+        for (turned, position) in dial.positions.iter().enumerate() {
+            cases.push(Case {
+                positions: vec![base_position.label.clone(), position.label.clone()],
+                signals: vec![
+                    reads(base, at),
+                    reads(dial, (turned + count - stack.steps[at]) % count),
+                ],
+            });
+        }
+    }
+    let circuit = Circuit {
+        controls: vec![base_control.id.clone(), control.id.clone()],
+        cases,
+    };
+    controls.extend([base_control, control]);
+    Ok(circuit)
+}
+
 /// Compile the body's ladder controls for a session with `nodes`, starting
 /// from the levels the run reads in `idle`.
 pub fn compile(
@@ -306,7 +369,11 @@ pub fn compile(
                 == Wire::Adc {
                     channel: dial.channel,
                 }
-        }) {
+        }) || options
+            .stacked_dials
+            .iter()
+            .any(|stack| [&stack.dial, &stack.base].contains(&&dial.name))
+        {
             continue;
         }
         let sample = *idle
@@ -330,6 +397,16 @@ pub fn compile(
                 .collect(),
         });
         controls.push(control);
+    }
+    for stack in &options.stacked_dials {
+        circuits.push(stacked_circuit(
+            stack,
+            options,
+            names,
+            nodes,
+            idle,
+            &mut controls,
+        )?);
     }
     for dial in &options.coded_dials {
         let (id, label) = names
@@ -1696,6 +1773,112 @@ mod tests {
                 ("front_command_dial", "front-dial")
             ]
         );
+    }
+
+    /// Decode the two wires as the X100VI 1.31 firmware does (0x14ddd24, 0x14dc094, 0x14dc0c8).
+    #[test]
+    fn x100vi_sensitivity_dial_turns_with_the_shutter_dial() {
+        // The labels of physical keys 44..=59 and 60..=82, in the firmware's table order.
+        const SHUTTER: [&str; 16] = [
+            "B", "T", "1", "2", "4", "8", "15", "30", "60", "125", "250", "500", "1000", "2000",
+            "4000", "A",
+        ];
+        const ISO: [&str; 23] = [
+            "4000", "3200", "2500", "2000", "1600", "1250", "1000", "800", "640", "500", "400",
+            "320", "250", "200", "160", "125", "A", "C", "12800", "10000", "8000", "6400", "5000",
+        ];
+        // The lowest sample of each band in the 1.31 default configuration page (tags 0x36a2 and
+        // 0x374a, every fourth byte), copied from configuration RAM and not from the board table.
+        const SHUTTER_FROM: [u16; 16] = [
+            100, 327, 564, 798, 1030, 1261, 1493, 1725, 1959, 2195, 2434, 2677, 2925, 3179, 3439,
+            3708,
+        ];
+        const ISO_FROM: [u16; 23] = [
+            100, 250, 421, 591, 761, 931, 1101, 1271, 1440, 1610, 1780, 1950, 2120, 2291, 2461,
+            2632, 2803, 2975, 3147, 3320, 3493, 3666, 3840,
+        ];
+        let resolved = ResolvedConfiguration::bundled("x100vi-131").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 0),
+            rear_dial: Some("rear-dial".into()),
+            front_dial: Some("front-dial".into()),
+            fn_dial: None,
+        };
+        let start = |adc: &[u16]| {
+            let idle = Idle {
+                adc,
+                register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
+            };
+            compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap()
+        };
+        // The scanner's band number, from 1, of the sample a channel reads.
+        let band = |switches: &SwitchPanel, wire: usize, from: &[u16]| {
+            let sample = switches
+                .signals()
+                .unwrap()
+                .into_iter()
+                .find_map(|signal| match signal {
+                    Signal::Analog { channel, value, .. } if channel == wire => Some(value),
+                    _ => None,
+                })
+                .unwrap();
+            assert!((from[0]..=4095).contains(&sample));
+            from.partition_point(|&low| low <= sample)
+        };
+        let decoded = |switches: &SwitchPanel| {
+            let shutter = band(switches, 13, &SHUTTER_FROM);
+            let mut iso = band(switches, 12, &ISO_FROM) + shutter - usize::from(shutter != 16);
+            if iso > 23 {
+                iso -= 23;
+            }
+            (SHUTTER[shutter - 1], ISO[iso - 1])
+        };
+        // A run that starts at other samples starts at the positions the firmware reads there.
+        let mut adc = [4095; 15];
+        adc[13] = 2314;
+        let panel = start(&adc);
+        let initial = |id: &str| {
+            let dial = panel
+                .confirmation
+                .catalog
+                .iter()
+                .find(|control| control.id == id);
+            dial.unwrap().initial.clone().unwrap()
+        };
+        assert_eq!(initial("shutter_speed_dial"), "125");
+        assert_eq!(initial("sensitivity_dial"), "640");
+        let switches = SwitchPanel::new(panel.wiring.clone()).unwrap();
+        assert_eq!(decoded(&switches), ("125", "640"));
+
+        let panel = start(&[4095; 15]);
+        // Panels step through the positions in this order, so neighbors on the dial are adjacent.
+        let dial = panel
+            .confirmation
+            .catalog
+            .iter()
+            .find(|c| c.id == "sensitivity_dial");
+        let steps = dial.unwrap().positions.as_ref().unwrap();
+        assert_eq!(
+            steps.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            [&ISO[16..], &ISO[..16]].concat()
+        );
+        let mut switches = SwitchPanel::new(panel.wiring).unwrap();
+        assert_eq!(decoded(&switches), ("A", "125"));
+        for shutter in SHUTTER {
+            // Turning the shutter dial leaves the sensitivity where it was.
+            let (_, before) = decoded(&switches);
+            switches = switches.transition("shutter_speed_dial", shutter).unwrap();
+            assert_eq!(decoded(&switches), (shutter, before));
+            for iso in ISO {
+                switches = switches.transition("sensitivity_dial", iso).unwrap();
+                assert_eq!(decoded(&switches), (shutter, iso));
+            }
+        }
     }
 
     #[test]

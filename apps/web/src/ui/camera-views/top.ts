@@ -399,14 +399,11 @@ function rangefinder(m: string, w: number, d: number, axis: number) {
             : ['X-Pro1', 'X-E4', 'X100', 'X100S'].includes(m)
               ? 'fn_button'
               : 'fn1_button';
-  const ss =
-    m === 'X100F'
-      ? 'shutter_speed_iso_dial'
-      : m === 'X100VI'
-        ? 'shutter_speed_sensitivity_dial'
-        : 'shutter_speed_dial';
+  const ss = m === 'X100F' ? 'shutter_speed_iso_dial' : 'shutter_speed_dial';
   const lock = pro ? (m === 'X-Pro1' ? 'shutter_speed_dial_release' : 'dial_lock_release') : '';
-  const windowId = ['X-Pro2', 'X-Pro3', 'X100V', 'GFX100RF'].includes(m) ? 'sensitivity_dial' : '';
+  const windowId = ['X-Pro2', 'X-Pro3', 'X100V', 'X100VI', 'GFX100RF'].includes(m)
+    ? 'sensitivity_dial'
+    : '';
   const shutterX = w - (pro ? 20 : xe || x70 ? 23 : gfx ? 24 : 23.5);
   const label = fn === 'movie_record_button' ? 'REC' : m === 'X100F' ? '◉' : 'Fn';
   const power = ['X100', 'X-E4', 'X-Pro3'].includes(m) ? 'on_off_switch' : 'power_switch';

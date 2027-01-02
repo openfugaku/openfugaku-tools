@@ -138,6 +138,20 @@ pub struct PositionDial {
     pub basis: String,
 }
 
+/// Two latched dials on one shaft: turning `base` carries the contacts of `dial` along, so the
+/// firmware finds the position of `dial` from both bands. The positions of `dial` are listed in
+/// band order and named for `base` at a position with no steps, chosen so that the list follows
+/// the dial's scale: panels step through it in this order. With `base` at its position `i`, each
+/// of them reads `steps[i]` bands earlier, wrapping around the dial.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackedDial {
+    pub dial: String,
+    pub base: String,
+    pub steps: Vec<usize>,
+    pub basis: String,
+}
+
 /// One position of a coded dial: whether each of the dial's channels reads high.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -311,6 +325,8 @@ pub struct Options {
     pub ladders: Vec<Ladder>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dials: Vec<PositionDial>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stacked_dials: Vec<StackedDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coded_dials: Vec<CodedDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -600,6 +616,37 @@ impl Options {
                         dial.name, position.label
                     ));
                 }
+            }
+        }
+        let mut stacked = BTreeSet::new();
+        for stack in &self.stacked_dials {
+            let find = |name: &str| self.dials.iter().find(|dial| dial.name == name);
+            let (Some(dial), Some(base)) = (find(&stack.dial), find(&stack.base)) else {
+                return Err(format!(
+                    "{} on {} names a dial that is not declared",
+                    stack.dial, stack.base
+                ));
+            };
+            for dial in [dial, base] {
+                if !stacked.insert(dial.channel) {
+                    return Err(format!("{} dial is stacked twice", dial.name));
+                }
+                if self
+                    .ladders
+                    .iter()
+                    .any(|ladder| ladder.wire.channel() == Some(dial.channel))
+                {
+                    return Err(format!("{} stacked dial shares a key ladder", dial.name));
+                }
+            }
+            if stack.steps.len() != base.positions.len()
+                || stack.steps.iter().any(|&step| step >= dial.positions.len())
+                || stack.basis.trim().is_empty()
+            {
+                return Err(format!(
+                    "{} on {} needs a basis and one step inside the dial per base position",
+                    stack.dial, stack.base
+                ));
             }
         }
         for dial in &self.coded_dials {
