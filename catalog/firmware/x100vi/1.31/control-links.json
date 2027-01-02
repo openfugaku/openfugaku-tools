@@ -19,6 +19,14 @@
         "control_id": "fn2_button"
       },
       "basis": "The firmware's debug key for this row is FUNCTION2. In the emulator, the ADC 9 band its callback 0x14dc9fc accepts opens the control ring setting, the default the manual gives for Fn2 (page 320)."
+    },
+    {
+      "id": "row-114",
+      "target": {
+        "kind": "control",
+        "control_id": "viewfinder_selector"
+      },
+      "basis": "The firmware's debug key for this row is ND. It shares ADC 9 with the selector's other contact, row 113 (EVF_OVF), which turns the ND filter on when held in the emulator. The manual gives that function to holding the selector toward the grip (page 320), so this row is the turn toward the lens. The direction rests on row 113 alone: this row's own effect was not observed. The debug keys do not fix a direction across bodies: the X-E5's record has the same assignment, and the GFX100RF's has the opposite one."
     }
   ]
 }

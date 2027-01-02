@@ -1439,6 +1439,33 @@ mod tests {
         );
     }
 
+    /// The input ids a hand-arranged panel file binds.
+    fn layout_ids(panel: &str) -> Vec<String> {
+        fn bound(node: &serde_json::Value, ids: &mut Vec<String>) {
+            if node["kind"] == "control"
+                && let Some(id) = node["id"].as_str()
+            {
+                ids.push(id.to_owned());
+            }
+            if let Some(bindings) = node["bindings"].as_object() {
+                ids.extend(
+                    bindings
+                        .values()
+                        .filter_map(|id| id.as_str().map(str::to_owned)),
+                );
+            }
+            for child in node["children"].as_array().into_iter().flatten() {
+                bound(child, ids);
+            }
+        }
+        let layout: serde_json::Value = serde_json::from_str(panel).unwrap();
+        let mut ids = Vec::new();
+        for node in layout["layout"].as_array().unwrap() {
+            bound(node, &mut ids);
+        }
+        ids
+    }
+
     /// The X-S20's hand-arranged panel places every control that is not mechanical, but the
     /// touch screen, and each one it binds outside the known unwired controls is an input its
     /// session offers.
@@ -1477,31 +1504,9 @@ mod tests {
             .iter()
             .map(|input| input.id.as_str())
             .collect();
-        let layout: serde_json::Value = serde_json::from_str(include_str!(
+        let ids = layout_ids(include_str!(
             "../../../packages/emulator-ui/src/panels/xs20.json"
-        ))
-        .unwrap();
-        fn bound(node: &serde_json::Value, ids: &mut Vec<String>) {
-            if node["kind"] == "control"
-                && let Some(id) = node["id"].as_str()
-            {
-                ids.push(id.to_owned());
-            }
-            if let Some(bindings) = node["bindings"].as_object() {
-                ids.extend(
-                    bindings
-                        .values()
-                        .filter_map(|id| id.as_str().map(str::to_owned)),
-                );
-            }
-            for child in node["children"].as_array().into_iter().flatten() {
-                bound(child, ids);
-            }
-        }
-        let mut ids = Vec::new();
-        for node in layout["layout"].as_array().unwrap() {
-            bound(node, &mut ids);
-        }
+        ));
         assert_eq!(ids.len(), 25);
         // The panel draws these disabled. The aperture ring is offered only once a session
         // mounts a lens; the Bluetooth key has no located wiring.
@@ -1605,6 +1610,26 @@ mod tests {
             1_000_000_000,
         )
         .unwrap();
+        // Every control the hand-arranged panel binds is an input the session offers, but the
+        // two rings and the power switch, which have no wiring yet.
+        let missing: std::collections::BTreeSet<_> = layout_ids(include_str!(
+            "../../../packages/emulator-ui/src/panels/x100vi.json"
+        ))
+        .into_iter()
+        .filter(|id| {
+            !panel
+                .confirmation
+                .catalog
+                .iter()
+                .any(|input| input.id == *id)
+        })
+        .collect();
+        assert_eq!(
+            missing,
+            ["control_ring", "focus_ring", "power_switch"]
+                .map(String::from)
+                .into()
+        );
         let switches = SwitchPanel::new(panel.wiring.clone()).unwrap();
         let menu = switches.transition("menu_ok_button", "pressed").unwrap();
         assert!(menu.signals().unwrap().contains(&Signal::Analog {
@@ -1628,7 +1653,22 @@ mod tests {
         for (one, other, channel, one_alone, other_alone, together) in [
             ("fn1_button", "af_ae_lock_button", 4, 3472, 2874, 2490),
             ("fn1_button", "drive_delete_button", 4, 3472, 2227, 1999),
-            ("fn2_button", "viewfinder_selector", 9, 3472, 2874, 2490),
+            (
+                "fn2_button",
+                "viewfinder_selector.toward_grip",
+                9,
+                3472,
+                2874,
+                2490,
+            ),
+            (
+                "fn2_button",
+                "viewfinder_selector.toward_lens",
+                9,
+                3472,
+                2227,
+                1055,
+            ),
         ] {
             let reads = |switches: &SwitchPanel, value| {
                 switches.signals().unwrap().contains(&Signal::Analog {
@@ -1652,6 +1692,18 @@ mod tests {
                 let none = left.transition(second, "released").unwrap();
                 assert!(reads(&none, 4095), "both released");
             }
+        }
+        // The selector turns one way at a time, with or without Fn2.
+        for held in [None, Some("fn2_button")] {
+            let mut selector = switches.clone();
+            for id in held.into_iter().chain(["viewfinder_selector.toward_grip"]) {
+                selector = selector.transition(id, "pressed").unwrap();
+            }
+            assert!(
+                selector
+                    .transition("viewfinder_selector.toward_lens", "pressed")
+                    .is_err()
+            );
         }
         // AEL/AFL with DRIVE has no wired level, with or without Fn1.
         let lock = switches.transition("af_ae_lock_button", "pressed").unwrap();

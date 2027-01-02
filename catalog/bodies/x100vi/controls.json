@@ -809,14 +809,39 @@
       "short_name": "VIEW",
       "assignable": true,
       "pushable": true,
-      "default_function": "Pull to switch between the EVF and OVF; with the OVF displayed, pull to turn ERF on or off. Rotate and hold to use xF ND FILTER by default.",
+      "positions": [
+        {
+          "id": "toward-lens",
+          "label": "toward the lens"
+        },
+        {
+          "id": "toward-grip",
+          "label": "toward the grip"
+        }
+      ],
+      "default_function": "Pull toward the grip: switch between the EVF and OVF; pull and hold toward the grip: xF ND FILTER; pull toward the lens with the OVF displayed: turn the ERF on or off.",
       "mechanical": false,
       "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "EVF_OVF"
-        }
+        "kind": "lever",
+        "positions": [
+          {
+            "id": "toward-lens",
+            "key": {
+              "kind": "debug_key",
+              "name": "ND"
+            },
+            "asserted": true
+          },
+          {
+            "id": "toward-grip",
+            "key": {
+              "kind": "debug_key",
+              "name": "EVF_OVF"
+            },
+            "asserted": true
+          }
+        ],
+        "momentary": true
       }
     }
   },
@@ -959,13 +984,6 @@
           "band_high": 3834,
           "sample": 3472,
           "basis": "Band [cfg3911, cfg390f] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by callback 0x14dc9fc for scanner row 111 (FUNCTION2); ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
-        },
-        {
-          "control_id": "viewfinder_selector",
-          "band_low": 2639,
-          "band_high": 3110,
-          "sample": 2874,
-          "basis": "Band [cfg390d, cfg390b] of the X100VI 1.31 default configuration page (read in the emulator from configuration RAM 0x7508000 after cfg_initialize loads it from flash defaults), read through 0x15699e8 by callback 0x14dc98c for scanner row 113; ADC slot 0x20dec68 + 2*channel. The sample is the band midpoint."
         }
       ]
     }

@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 35] = [
+const CONTROL_KEYS: [(&str, Key); 34] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -62,7 +62,6 @@ const CONTROL_KEYS: [(&str, Key); 35] = [
     ("ae_lock_button", Key::AeLock),
     ("ael_afl_button", Key::AeLock),
     ("af_ae_lock_button", Key::AeLock),
-    ("viewfinder_selector", Key::ViewMode),
     ("af_on_button", Key::AfOn),
 ];
 
@@ -1554,6 +1553,35 @@ unlabelled steps use the standard third-stop series and are not measured."
         positions,
         basis: X100VI_FOCUS_BANDS.into(),
     });
+    // The viewfinder selector springs back from two turns that share ADC 9 with Fn2. Held, row
+    // 113's turns the ND filter on, which the manual gives to the turn toward the grip.
+    let selector = options
+        .ladders
+        .iter_mut()
+        .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 9 })
+        .ok_or("the X100VI catalog ladders lack ADC 9")?;
+    for (key, band_low, band_high, source) in [
+        (
+            Key::LeverGrip,
+            2639,
+            3110,
+            "row 113 (EVF_OVF), callback 0x14dc98c, band [cfg390d, cfg390b]",
+        ),
+        (
+            Key::LeverLens,
+            2112,
+            2342,
+            "row 114 (ND), callback 0x14dc91c, band [cfg3905, cfg3903]",
+        ),
+    ] {
+        selector.rungs.push(ladders::Rung {
+            key,
+            band_low,
+            band_high,
+            sample: midpoint(band_low, band_high),
+            basis: format!("Scanner {source}. {X100VI_BANDS}"),
+        });
+    }
     // Fn1 shares ADC 4 with AEL/AFL and DRIVE, and Fn2 shares ADC 9 with the viewfinder selector.
     // Both callbacks of a pair accept its band. AEL/AFL with DRIVE is not wired.
     for (channel, keys, band_low, band_high, source) in [
@@ -1573,10 +1601,17 @@ unlabelled steps use the standard third-stop series and are not measured."
         ),
         (
             9,
-            [Key::Fn2, Key::ViewMode],
+            [Key::Fn2, Key::LeverGrip],
             2343,
             2638,
             "Band [cfg3909, cfg3907] of scanner rows 111 and 113",
+        ),
+        (
+            9,
+            [Key::Fn2, Key::LeverLens],
+            0,
+            2111,
+            "Band [cfg3901, cfg38ff] of scanner rows 111 and 114",
         ),
     ] {
         let ladder = options
@@ -1595,6 +1630,26 @@ unlabelled steps use the standard third-stop series and are not measured."
 configuration RAM 0x7508000 after cfg_initialize."
             ),
         });
+    }
+    // The catalog ladder's own power-on check runs before the selector's bands are here.
+    let idle = adc_sample(inputs, 9)?;
+    let selector = options
+        .ladders
+        .iter()
+        .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 9 })
+        .ok_or("the X100VI catalog ladders lack ADC 9")?;
+    let rungs = selector
+        .rungs
+        .iter()
+        .map(|rung| (vec![rung.key], rung.band_low..=rung.band_high));
+    let sets = selector
+        .sets
+        .iter()
+        .map(|set| (set.keys.clone(), set.band_low..=set.band_high));
+    if let Some((keys, _)) = rungs.chain(sets).find(|(_, band)| band.contains(&idle)) {
+        return Err(format!(
+            "x100vi ADC channel 9 sample {idle} holds {keys:?} from power-on"
+        ));
     }
     Ok(())
 }
@@ -1967,6 +2022,16 @@ fn extension_ids(
                     Key::FrontPush,
                     "front_command_dial.press",
                     "Front command dial press",
+                ),
+                (
+                    Key::LeverGrip,
+                    "viewfinder_selector.toward_grip",
+                    "Viewfinder selector toward grip",
+                ),
+                (
+                    Key::LeverLens,
+                    "viewfinder_selector.toward_lens",
+                    "Viewfinder selector toward lens",
                 ),
             ],
             &[
@@ -2441,7 +2506,15 @@ mod tests {
                 (&[Key::Fn1, Key::Delete][..], 1887, 2111),
             ]
         );
-        assert_eq!(pairs(9), [(&[Key::Fn2, Key::ViewMode][..], 2343, 2638)]);
+        assert_eq!(rung(Key::LeverGrip), (2639, 3110));
+        assert_eq!(rung(Key::LeverLens), (2112, 2342));
+        assert_eq!(
+            pairs(9),
+            [
+                (&[Key::Fn2, Key::LeverGrip][..], 2343, 2638),
+                (&[Key::Fn2, Key::LeverLens][..], 0, 2111),
+            ]
+        );
         assert!(matches!(
             options.rear_dial,
             Some(ladders::CommandDial::Quadrature(_))
@@ -2998,6 +3071,32 @@ mod tests {
             error.contains("channel 14 sample 1604 holds focus_stick.up"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn an_x100vi_sample_inside_a_selector_band_holds_it() {
+        let with_sample = |sample| {
+            let mut resolved = ResolvedConfiguration::bundled("x100vi-131").unwrap();
+            for block in &mut inputs(&mut resolved).blocks {
+                if let ApplicationBlockInput::Adc { samples, .. } = block {
+                    samples[9] = sample;
+                }
+            }
+            ladders(&resolved)
+        };
+        for (sample, held) in [
+            (2874, "[LeverGrip]"),
+            (2227, "[LeverLens]"),
+            (2490, "[Fn2, LeverGrip]"),
+            (1055, "[Fn2, LeverLens]"),
+        ] {
+            let error = with_sample(sample).unwrap_err();
+            assert!(
+                error.contains(&format!("channel 9 sample {sample} holds {held}")),
+                "{error}"
+            );
+        }
+        assert!(with_sample(4095).is_ok());
     }
 
     #[test]

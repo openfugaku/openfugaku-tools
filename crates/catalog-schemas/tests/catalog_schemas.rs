@@ -297,10 +297,14 @@ fn validated_control_links(
 }
 
 #[test]
-fn x100vi_control_links_claim_the_function_buttons() {
+fn x100vi_control_links_claim_the_function_buttons_and_the_finder_lever() {
     use fujimod_catalog_controls::InputTarget;
     let loaded = validated_control_links("x100vi", "1.31");
-    for (row, control) in [("row-99", "fn1_button"), ("row-111", "fn2_button")] {
+    for (row, control) in [
+        ("row-99", "fn1_button"),
+        ("row-111", "fn2_button"),
+        ("row-114", "viewfinder_selector"),
+    ] {
         let input = loaded.inputs.iter().find(|input| input.id == row).unwrap();
         assert!(
             matches!(&input.target, InputTarget::Control { control_id } if control_id == control),

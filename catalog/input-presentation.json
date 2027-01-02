@@ -492,6 +492,14 @@
       "label": "Viewfinder",
       "text": "Viewfinder"
     },
+    "viewfinder_selector.toward_grip": {
+      "label": "Viewfinder selector toward grip",
+      "text": "Viewfinder to grip"
+    },
+    "viewfinder_selector.toward_lens": {
+      "label": "Viewfinder selector toward lens",
+      "text": "Viewfinder to lens"
+    },
     "touch_screen": {
       "label": "Screen",
       "text": "Screen"

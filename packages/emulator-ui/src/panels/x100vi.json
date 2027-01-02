@@ -103,11 +103,24 @@
           ]
         },
         {
-          "kind": "control",
-          "id": "viewfinder_selector",
-          "variant": "key",
-          "caption": "VIEW",
-          "face": ["OVF", "EVF"]
+          "kind": "row",
+          "className": "pairrow",
+          "children": [
+            {
+              "kind": "control",
+              "id": "viewfinder_selector.toward_grip",
+              "variant": "key",
+              "caption": "TO GRIP",
+              "face": ["OVF", "EVF"]
+            },
+            {
+              "kind": "control",
+              "id": "viewfinder_selector.toward_lens",
+              "variant": "key",
+              "caption": "TO LENS",
+              "face": ["ERF"]
+            }
+          ]
         }
       ]
     },
