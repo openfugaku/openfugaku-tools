@@ -2,10 +2,10 @@
 //! Other formats and tests retain the packed-surface fragment equations.
 use super::super::draw_state::{BlendEquation, BlendFactor, ColorTargetFormat, CullMode};
 use super::{DrawBuffers, DrawState, PreparedDraw, fragment_shader_module, vertex_shader_module};
-use fujimod_emulator_gpu::GpuContext;
+use fujimod_emulator_gpu::{GpuContext, ProcessGlobal};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering},
 };
 use wgpu::util::DeviceExt;
 
@@ -57,9 +57,9 @@ struct Transfer {
     import: wgpu::ComputePipeline,
     export: wgpu::ComputePipeline,
 }
-static TRANSFER: OnceLock<Transfer> = OnceLock::new();
-static PIPELINES: OnceLock<Mutex<HashMap<([u8; 32], Mode), Arc<wgpu::RenderPipeline>>>> =
-    OnceLock::new();
+static TRANSFER: ProcessGlobal<Transfer> = ProcessGlobal::new();
+static PIPELINES: ProcessGlobal<Mutex<HashMap<([u8; 32], Mode), Arc<wgpu::RenderPipeline>>>> =
+    ProcessGlobal::new();
 
 fn transfer(device: &wgpu::Device) -> &'static Transfer {
     TRANSFER.get_or_init(|| {
@@ -339,7 +339,7 @@ pub(super) fn render(
 // This pipeline is compiled but never submitted. It primes the shared fragment
 // library and transfer kernels before an interactive owner starts accepting
 // input. Guest vertex programs are still translated from their actual uploads.
-static PREPARED: OnceLock<Vec<wgpu::RenderPipeline>> = OnceLock::new();
+static PREPARED: ProcessGlobal<Vec<wgpu::RenderPipeline>> = ProcessGlobal::new();
 pub(super) fn prepare(context: &GpuContext) -> Result<(), String> {
     let device = context.device();
     transfer(device);

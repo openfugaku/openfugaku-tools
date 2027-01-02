@@ -6,12 +6,13 @@ use super::{
     gpu_vertex,
 };
 use fujimod_emulator_gpu::{
-    GpuContext, GpuSurface, SurfaceExtent, SurfaceFormat, SurfaceKey, SurfaceLayout, context,
+    GpuContext, GpuSurface, ProcessGlobal, SurfaceExtent, SurfaceFormat, SurfaceKey, SurfaceLayout,
+    context,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -39,14 +40,14 @@ const FOG_WORDS: usize = 128;
 const INPUT_OFFSET: usize = FOG_OFFSET + FOG_WORDS;
 const CASE_WORDS: usize = INPUT_OFFSET + 16;
 
-static DRAW_PIPELINES: OnceLock<
+static DRAW_PIPELINES: ProcessGlobal<
     Mutex<HashMap<([u8; 32], FragmentProgram), Arc<wgpu::RenderPipeline>>>,
-> = OnceLock::new();
-static VERTEX_SHADER_MODULES: OnceLock<Mutex<HashMap<[u8; 32], Arc<wgpu::ShaderModule>>>> =
-    OnceLock::new();
-static FRAGMENT_SHADER_MODULES: OnceLock<
+> = ProcessGlobal::new();
+static VERTEX_SHADER_MODULES: ProcessGlobal<Mutex<HashMap<[u8; 32], Arc<wgpu::ShaderModule>>>> =
+    ProcessGlobal::new();
+static FRAGMENT_SHADER_MODULES: ProcessGlobal<
     Mutex<HashMap<(bool, FragmentTarget), Arc<wgpu::ShaderModule>>>,
-> = OnceLock::new();
+> = ProcessGlobal::new();
 static VERTEX_MODULE_CREATIONS: AtomicUsize = AtomicUsize::new(0);
 static FRAGMENT_MODULE_CREATIONS: AtomicUsize = AtomicUsize::new(0);
 static PIPELINE_CREATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -1048,8 +1049,7 @@ fn cached_pipeline(
     ));
     PIPELINE_CREATIONS.fetch_add(1, Ordering::Relaxed);
     DRAW_PIPELINES
-        .get()
-        .unwrap()
+        .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .map_err(|_| "DMP host GPU render pipeline lock poisoned")?
         .insert(key, Arc::clone(&pipeline));

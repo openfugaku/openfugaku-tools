@@ -13,6 +13,6 @@ pub use coverage::{
 };
 #[cfg(not(target_os = "emscripten"))]
 pub use surfaces::{
-    GpuContext, GpuSurface, PendingSurfaceReadbacks, PixelWriteMask, SurfaceExtent, SurfaceFormat,
-    SurfaceKey, SurfaceLayout, SurfaceReadback, context, context_async,
+    GpuContext, GpuSurface, PendingSurfaceReadbacks, PixelWriteMask, ProcessGlobal, SurfaceExtent,
+    SurfaceFormat, SurfaceKey, SurfaceLayout, SurfaceReadback, context, context_async,
 };

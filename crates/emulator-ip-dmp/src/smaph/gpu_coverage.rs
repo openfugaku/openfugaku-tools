@@ -2,9 +2,9 @@
 
 use super::scanline;
 use fujimod_emulator_gpu::{
-    CoverageEdge, CoverageKernel, CoverageRequest, EdgeCoordinates, FillRule, SampleGrid,
+    CoverageEdge, CoverageKernel, CoverageRequest, EdgeCoordinates, FillRule, ProcessGlobal,
+    SampleGrid,
 };
-use std::sync::OnceLock;
 
 #[cfg(test)]
 pub type Point = [f64; 2];
@@ -98,7 +98,7 @@ impl Gpu {
     }
 }
 
-static GPU: OnceLock<Result<Option<Gpu>, String>> = OnceLock::new();
+static GPU: ProcessGlobal<Result<Option<Gpu>, String>> = ProcessGlobal::new();
 
 fn shared_gpu() -> Result<Option<&'static Gpu>, String> {
     let context = match fujimod_emulator_gpu::context() {
