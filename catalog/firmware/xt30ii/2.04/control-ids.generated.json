@@ -1800,7 +1800,8 @@
       "event": 7,
       "debug_key": "S1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 4,
@@ -1819,7 +1820,8 @@
       "event": 8,
       "debug_key": "S2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 5,
@@ -1838,7 +1840,8 @@
       "event": 21,
       "debug_key": "POP",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "flash_pop_up_lever"
       },
       "scanner": {
         "index": 6,
@@ -1876,7 +1879,8 @@
       "event": 12352,
       "debug_key": "E-D-3.0",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 8,
@@ -1933,7 +1937,8 @@
       "event": 12349,
       "debug_key": "E-D-2.0",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 11,
@@ -1990,7 +1995,8 @@
       "event": 12346,
       "debug_key": "E-D-1.0",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 14,
@@ -2047,7 +2053,8 @@
       "event": 12343,
       "debug_key": "E-D=0",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 17,
@@ -2104,7 +2111,8 @@
       "event": 12340,
       "debug_key": "E-D+1.0",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 20,
@@ -2161,7 +2169,8 @@
       "event": 12337,
       "debug_key": "E-D+2.0",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 23,
@@ -2218,7 +2227,8 @@
       "event": 12334,
       "debug_key": "E-D+3.0",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 26,
@@ -2237,7 +2247,8 @@
       "event": 12353,
       "debug_key": "E-D=C",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 27,
@@ -2256,7 +2267,8 @@
       "event": 12333,
       "debug_key": "S-B",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 28,
@@ -2275,7 +2287,8 @@
       "event": 12332,
       "debug_key": "S-T",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 29,
@@ -2294,7 +2307,8 @@
       "event": 12331,
       "debug_key": "S-1/1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 30,
@@ -2313,7 +2327,8 @@
       "event": 12330,
       "debug_key": "S-1/2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 31,
@@ -2332,7 +2347,8 @@
       "event": 12329,
       "debug_key": "S-1/4",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 32,
@@ -2351,7 +2367,8 @@
       "event": 12328,
       "debug_key": "S-1/8",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 33,
@@ -2370,7 +2387,8 @@
       "event": 12327,
       "debug_key": "S-1/15",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 34,
@@ -2389,7 +2407,8 @@
       "event": 12326,
       "debug_key": "S-1/30",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 35,
@@ -2408,7 +2427,8 @@
       "event": 12325,
       "debug_key": "S-1/60",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 36,
@@ -2427,7 +2447,8 @@
       "event": 12324,
       "debug_key": "S-1/125",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 37,
@@ -2446,7 +2467,8 @@
       "event": 12323,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 38,
@@ -2465,7 +2487,8 @@
       "event": 12322,
       "debug_key": "S-1/250",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 39,
@@ -2484,7 +2507,8 @@
       "event": 12321,
       "debug_key": "S-1/500",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 40,
@@ -2503,7 +2527,8 @@
       "event": 12320,
       "debug_key": "S-1/1000",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 41,
@@ -2522,7 +2547,8 @@
       "event": 12319,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 42,
@@ -2541,7 +2567,8 @@
       "event": 12318,
       "debug_key": "S-1/4000",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 43,
@@ -2560,7 +2587,8 @@
       "event": 12317,
       "debug_key": "S-A",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
       },
       "scanner": {
         "index": 44,
@@ -2579,7 +2607,8 @@
       "event": 20528,
       "debug_key": "DRV-PANO",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 45,
@@ -2598,7 +2627,8 @@
       "event": 20531,
       "debug_key": "DRV-MULTI",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 46,
@@ -2617,7 +2647,8 @@
       "event": 20530,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 47,
@@ -2636,7 +2667,8 @@
       "event": 20529,
       "debug_key": "DRV-ADV",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 48,
@@ -2655,7 +2687,8 @@
       "event": 20532,
       "debug_key": "DRV-ONE",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 49,
@@ -2674,7 +2707,8 @@
       "event": 20533,
       "debug_key": "DRV-C_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 50,
@@ -2693,7 +2727,8 @@
       "event": 20535,
       "debug_key": "DRV-C_H",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 51,
@@ -2712,7 +2747,8 @@
       "event": 20536,
       "debug_key": "DRV-BKT",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 52,
@@ -2731,7 +2767,8 @@
       "event": 20537,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 53,
@@ -2750,7 +2787,8 @@
       "event": 20539,
       "debug_key": "DRV-MOV",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_dial"
       },
       "scanner": {
         "index": 54,
@@ -2769,7 +2807,8 @@
       "event": 62,
       "debug_key": "8DIR_D",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.down"
       },
       "scanner": {
         "index": 55,
@@ -2788,7 +2827,8 @@
       "event": 64,
       "debug_key": "8DIR_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.left"
       },
       "scanner": {
         "index": 56,
@@ -2826,7 +2866,8 @@
       "event": 60,
       "debug_key": "8DIR_R",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.right"
       },
       "scanner": {
         "index": 58,
@@ -2864,7 +2905,8 @@
       "event": 58,
       "debug_key": "8DIR_U",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.up"
       },
       "scanner": {
         "index": 60,
@@ -2921,7 +2963,8 @@
       "event": 66,
       "debug_key": "8DIR_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick"
       },
       "scanner": {
         "index": 63,
@@ -2940,7 +2983,8 @@
       "event": 9,
       "debug_key": "DISP_B",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "disp_back_button"
       },
       "scanner": {
         "index": 64,
@@ -2959,7 +3003,8 @@
       "event": 43,
       "debug_key": "K_Q",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "q_button"
       },
       "scanner": {
         "index": 65,
@@ -2978,7 +3023,8 @@
       "event": 1,
       "debug_key": "EXE_M",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "menu_ok_button"
       },
       "scanner": {
         "index": 66,
@@ -2997,7 +3043,8 @@
       "event": 8223,
       "debug_key": "CMD2_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "front_command_dial"
       },
       "scanner": {
         "index": 67,
@@ -3016,7 +3063,8 @@
       "event": 8227,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "af_l_button"
       },
       "scanner": {
         "index": 68,
@@ -3035,7 +3083,8 @@
       "event": 8226,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "ae_l_button"
       },
       "scanner": {
         "index": 69,
@@ -3054,7 +3103,8 @@
       "event": 33,
       "debug_key": "FUNCTION",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "fn1_button"
       },
       "scanner": {
         "index": 70,
@@ -3073,7 +3123,8 @@
       "event": 24,
       "debug_key": "MF_AF_A",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_mode_selector"
       },
       "scanner": {
         "index": 71,
@@ -3092,7 +3143,8 @@
       "event": 25,
       "debug_key": "MF_AF_C",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_mode_selector"
       },
       "scanner": {
         "index": 72,
@@ -3111,7 +3163,8 @@
       "event": 26,
       "debug_key": "MF_AF_M",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_mode_selector"
       },
       "scanner": {
         "index": 73,
@@ -3130,7 +3183,8 @@
       "event": 8225,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "auto_mode_selector_lever"
       },
       "scanner": {
         "index": 74,
@@ -3149,7 +3203,8 @@
       "event": 8224,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "auto_mode_selector_lever"
       },
       "scanner": {
         "index": 75,
@@ -3187,7 +3242,8 @@
       "event": 36,
       "debug_key": "CMD_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "rear_command_dial"
       },
       "scanner": {
         "index": 77,
@@ -3206,7 +3262,8 @@
       "event": 55,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "view_mode_button"
       },
       "scanner": {
         "index": 78,
@@ -3225,7 +3282,8 @@
       "event": 10,
       "debug_key": "K_PLAY",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "playback_button"
       },
       "scanner": {
         "index": 79,
@@ -3244,7 +3302,8 @@
       "event": 8259,
       "debug_key": "DELETE",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "delete_button"
       },
       "scanner": {
         "index": 80,
