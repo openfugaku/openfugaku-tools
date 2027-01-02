@@ -323,7 +323,8 @@ fn a_refused_block_of_a_pio_write_is_not_stored() {
 }
 
 /// The stock X-Processor 5 driver gives up after 30 s without touching the
-/// resets first: it sends CMD12 while the data line is still busy.
+/// resets first: it sets up its next command while the data line is still
+/// busy. CMD12 is the command that stops a transfer.
 #[test]
 fn a_driver_can_query_and_stop_a_silent_transfer_without_a_reset() {
     for (word, direction, state) in [(WRITE, "write", 6), (READ, "read", 5)] {
