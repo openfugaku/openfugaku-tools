@@ -8,11 +8,11 @@ slow, stalling or silent card never shows.
 **None of these numbers were measured on a card.** They are starting points for
 a run that must survive such a card, not evidence of how long a camera takes.
 
-| File | Meant as | Sequential write, before per-command costs |
-| --- | --- | --- |
-| `normal.json` | A fast card | 128 MB/s |
-| `slow.json` | A card that only keeps speed class 10 | 10 MB/s |
-| `stalling.json` | The fast card, where one write in 20 stalls for 0.1 to 0.5 s and one in 50 starts garbage collection of 0.2 to 1 s | 128 MB/s between stalls |
+| File            | Meant as                                                                                                           | Sequential write, before per-command costs |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| `normal.json`   | A fast card                                                                                                        | 128 MB/s                                   |
+| `slow.json`     | A card that only keeps speed class 10                                                                              | 10 MB/s                                    |
+| `stalling.json` | The fast card, where one write in 20 stalls for 0.1 to 0.5 s and one in 50 starts garbage collection of 0.2 to 1 s | 128 MB/s between stalls                    |
 
 The write rate of `normal.json` follows one observation: a UHS-II card in an
 X-E5 takes about 120 to 140 MB/s in one large sequential write. Its command,
@@ -37,10 +37,14 @@ fujimod-emulator boot --seconds 20 --camera "$(jq -n \
 ```
 
 A transfer that fails, or whose answer never comes, is declared in the same
-description as `data_faults`, or during a run with `Board.card_data_fault`:
+description as `data_faults`, or during a run with `Board.session.card_data_fault`:
 
 ```json
-{"data_faults": [{"kind": "no_answer", "direction": "write", "after_transfers": 20, "occurrences": 2}]}
+{
+  "data_faults": [
+    { "kind": "no_answer", "direction": "write", "after_transfers": 20, "occurrences": 2 }
+  ]
+}
 ```
 
 `no_answer` stops the transfer at the chosen sector, `lost_completion` moves all
