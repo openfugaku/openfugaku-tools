@@ -200,12 +200,6 @@ impl FocusWindow {
 /// compares series 0 and 1. Without the filter planes that test fails on flat series and the
 /// scan runs to the end of the travel even when the cells peak; with them the stock AF-S scan
 /// passes the peak, returns to it and reports focus.
-///
-/// Not modelled: the AF window. In AF-S with a single point the firmware programs a 3 x 3
-/// grid (columns and rows in bytes 0x4a948e2 / 0x4a948e3, read by the collector) over the AF
-/// point, so its cells are local to that window. This model always measures 13 x 9 cells over
-/// the full frame, so the firmware takes the top-left 3 x 3 cells of the frame; the window
-/// registers of the input buffer are not decoded.
 #[derive(Clone)]
 pub struct FocusFrame {
     pub cells: Vec<u8>,

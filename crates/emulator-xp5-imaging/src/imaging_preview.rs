@@ -3,7 +3,7 @@ use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_sensor_input::{
     input_buffer::{InputBuffer, Output, Wiring},
-    statistics::{Planes, Statistics},
+    statistics::{FocusUnits, FocusWindow, Planes, Statistics},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -171,6 +171,32 @@ impl StillPath {
         super::movie::rifp_inline_picture(r)
     }
 }
+/// The focus window of the input buffer's size, x and y words (+0x0c, +0x7c, +0x80).
+///
+/// X-T5 4.32: x and y count columns (two sensor columns as one) and lines from the first ones
+/// that the sensor reads out; the size word is `lines << 16 | columns` of that readout. The pairs
+/// are where the picture starts and how large it is, from the geometry records (0x3381c50) with
+/// which the AF set-up 0x2fbc314 converts its area, for the contrast AF readouts 1, 3, 5, 7 and
+/// 35. Other sizes keep the fit of [`FocusWindow::from_words`].
+fn decode_focus_window([size, x, y]: [u32; 3]) -> Option<FocusWindow> {
+    let (columns, lines) = match (size & 0xffff, size >> 16) {
+        (3888, 2627) => ((6., 3864.), (39., 2584.)),
+        (3888, 1313 | 1314) => ((6., 3864.), (21., 1288.)),
+        (3888, 665) => ((6., 3864.), (22., 639.)),
+        (3888, 340) => ((6., 3864.), (20., 316.)),
+        (1944, 1313 | 1317) => ((3., 1932.), (21., 1288.)),
+        _ => return FocusWindow::from_words(x, y),
+    };
+    if x == 0 || y == 0 {
+        return None;
+    }
+    let units = FocusUnits {
+        x: columns,
+        y: lines,
+    };
+    // The low bits hold the cell size less one (setter 0x1359bc4).
+    FocusWindow::from_words_in(x.wrapping_add(1), y.wrapping_add(1), units)
+}
 impl Preview {
     pub fn new(rifp: bool, io: Io, options: &toml::Table) -> Result<Self, String> {
         let delay = options
@@ -219,8 +245,8 @@ impl Preview {
                 .ok_or("preview focus_filters must be a boolean")?,
         };
         // X-T5 4.31: the focus outputs (planes 0..3 with `focus_filters`, 0x21, 0xe, 0xf) measure
-        // the window of words +0x7c (x) and +0x80 (y) (`statistics::FocusWindow`), not the full
-        // frame. Without the option they measure the 13 x 9 full-frame grid, as before.
+        // the window of words +0x7c (x) and +0x80 (y) (`decode_focus_window`), not the
+        // full frame. Without the option they measure the 13 x 9 full-frame grid, as before.
         let focus_window = match options.get("focus_window") {
             None => false,
             Some(value) => value
@@ -230,7 +256,7 @@ impl Preview {
         if rifp && (focus_filters || focus_window) {
             return Err("focus_filters and focus_window are input buffer options".into());
         }
-        let window = focus_window.then_some((0x7c, 0x80));
+        let window = focus_window.then_some(([0x0c, 0x7c, 0x80], decode_focus_window as _));
         if rifp {
             return Ok(Self::Rifp(Rifp {
                 state: State::default(),
@@ -1054,6 +1080,141 @@ mod tests {
         // Without a sensor scene the four filter planes (0x1000 bytes) are written as zero.
         assert!(host.ram[0x100..0x1100].iter().all(|v| *v == 0));
         assert!(host.ram[0x1100..].iter().all(|v| *v == 0x55));
+    }
+
+    /// The words X-T5 4.32 writes for a single AF point in each readout of its contrast AF, and
+    /// the frame it draws on the screen for that point (left, top, right, bottom): the focus
+    /// statistics see detail inside the frame and nothing of the detail more than 1 % of the
+    /// picture outside it.
+    #[test]
+    fn focus_windows_measure_the_drawn_frame_in_every_readout() {
+        use fujimod_emulator_devices::test_host::TestHost;
+        use fujimod_emulator_imaging::frame::{HostScene, Scene};
+        const CENTRE: [f64; 4] = [0.449, 0.423, 0.551, 0.577];
+        const TOP_LEFT: [f64; 4] = [0.029, 0.003, 0.131, 0.156];
+        const BOTTOM_RIGHT: [f64; 4] = [0.869, 0.844, 0.971, 0.997];
+        let picture = |frame: [f64; 4], inside: bool| {
+            let (width, height) = (2048, 144);
+            let edge = if inside { 0. } else { 0.01 };
+            let rgb = (0..width * height)
+                .flat_map(|i| {
+                    let at = |n: usize, of: usize| (n as f64 + 0.5) / of as f64;
+                    let (px, py) = (at(i % width, width), at(i / width, height));
+                    let framed = (frame[0] - edge..frame[2] + edge).contains(&px)
+                        && (frame[1] - edge..frame[3] + edge).contains(&py);
+                    [if framed == inside && i % 16 < 8 {
+                        220
+                    } else {
+                        30
+                    }; 3]
+                })
+                .collect();
+            HostScene::new(Some(Scene::Picture { width, height, rgb }))
+        };
+        let sees = |[size, x, y]: [u32; 3], shown: &HostScene| {
+            let mut host = TestHost {
+                ram: vec![0; 0x4000],
+                scene: Some(shown.slot()),
+                ..TestHost::default()
+            };
+            let options = "frame_period_us=1000\nsource_luma=128\nfocus_window=true";
+            let statistics = Statistics::in_memory(0x1000, 0x2000)
+                .unwrap()
+                .with_sensor_scene(Default::default());
+            let mut preview = Preview::new(false, Io::default(), &toml::from_str(options).unwrap())
+                .unwrap()
+                .with_statistics(statistics);
+            for (offset, value) in [
+                (0x0c, size),
+                (0x7c, x),
+                (0x80, y),
+                (0x410, 0x1000),
+                (4, (1 << 24) | (1 << 8)),
+            ] {
+                preview.write(&mut host.cx(), 0xff974000 + offset, 4, value.into());
+            }
+            host.now = 1_000_000;
+            preview.advance(&mut host.cx());
+            host.ram.iter().any(|v| *v != 0)
+        };
+        for (words, frame) in [
+            ([2627 << 16 | 3888, 0x06d1_017f, 0x0470_017f], CENTRE),
+            ([1313 << 16 | 3888, 0x06d1_017f, 0x0238_00bb], CENTRE),
+            ([1313 << 16 | 3888, 0x0083_017f, 0x001c_00bb], TOP_LEFT),
+            ([665 << 16 | 3888, 0x06d3_207d, 0x0128_201b], CENTRE),
+            ([665 << 16 | 3888, 0x0d15_207d, 0x0234_201b], BOTTOM_RIGHT),
+            ([340 << 16 | 3888, 0x06d8_207a, 0x009c_200b], CENTRE),
+            ([1317 << 16 | 1944, 0x0368_00bf, 0x0238_00bf], CENTRE),
+        ] {
+            let [inside, outside] = [true, false].map(|inside| picture(frame, inside));
+            assert!(sees(words, &inside), "{words:x?}");
+            assert!(!sees(words, &outside), "{words:x?}");
+            // The columns start where the picture does: the centre point is in the middle.
+            let window = decode_focus_window(words).unwrap();
+            let middle = window.x + window.width * window.columns as f64 / 2.;
+            assert!(frame != CENTRE || (middle - 0.5).abs() < 0.001, "{middle}");
+        }
+    }
+
+    /// A readout's size (columns, lines), its AF words, and the window they mean: the first
+    /// picture column and line, the picture size, and the first cell, cell size and cells across
+    /// and down, all counted in the readout.
+    #[test]
+    fn focus_window_words_count_from_the_first_picture_line() {
+        type Axis = (f64, f64, f64, f64, usize);
+        let cases: [([u32; 4], Axis, Axis); 6] = [
+            (
+                [3888, 2627, 0x06d1_017f, 0x0470_017f],
+                (6., 3864., 1745., 384., 1),
+                (39., 2584., 1136., 384., 1),
+            ),
+            (
+                [3888, 1313, 0x0083_017f, 0x001c_00bb],
+                (6., 3864., 131., 384., 1),
+                (21., 1288., 28., 188., 1),
+            ),
+            (
+                [3888, 1314, 0x06d1_017f, 0x0238_00bb],
+                (6., 3864., 1745., 384., 1),
+                (21., 1288., 568., 188., 1),
+            ),
+            (
+                [3888, 665, 0x06d3_207d, 0x0128_201b],
+                (6., 3864., 1747., 126., 3),
+                (22., 639., 296., 28., 3),
+            ),
+            (
+                [3888, 340, 0x06d8_207a, 0x009c_200b],
+                (6., 3864., 1752., 123., 3),
+                (20., 316., 156., 12., 3),
+            ),
+            (
+                [1944, 1313, 0x0368_00bf, 0x0238_00bf],
+                (3., 1932., 872., 192., 1),
+                (21., 1288., 568., 192., 1),
+            ),
+        ];
+        for ([columns, lines, x, y], across, down) in cases {
+            let size = lines << 16 | columns;
+            let window = decode_focus_window([size, x, y]).unwrap();
+            let axes = [
+                (window.x, window.width, window.columns, across),
+                (window.y, window.height, window.rows, down),
+            ];
+            for (at, cell, cells, (start, picture, first, length, count)) in axes {
+                assert!((at - (first - start) / picture).abs() < 1e-9, "{size:x}");
+                assert!((cell - length / picture).abs() < 1e-9, "{size:x}");
+                assert_eq!(cells, count, "{size:x}");
+            }
+            // An unprogrammed word is no window.
+            assert_eq!(decode_focus_window([size, 0, y]), None);
+            assert_eq!(decode_focus_window([size, x, 0]), None);
+        }
+        // The other size of the half-width readout, and a size without a record.
+        let [x, y] = [0x0368_00bf, 0x0238_00bf];
+        let half = |lines: u32| decode_focus_window([lines << 16 | 1944, x, y]);
+        assert_eq!(half(1317), half(1313));
+        assert_eq!(half(1000), FocusWindow::from_words(x, y));
     }
 
     #[test]
