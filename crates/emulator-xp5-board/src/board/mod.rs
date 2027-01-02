@@ -1106,10 +1106,12 @@ pub fn register_all(
                 if w.base != 0xff90a000 || w.size != 0x1000 {
                     return Err("invalid serial-flash storage window".into());
                 }
-                if w.options
-                    .keys()
-                    .any(|key| !matches!(key.as_str(), "jedec_id" | "inherited_dummy_cycles"))
-                {
+                if w.options.keys().any(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "jedec_id" | "inherited_dummy_cycles" | "inherited_enabled"
+                    )
+                }) {
                     return Err("unknown serial-flash storage-controller option".into());
                 }
                 let jedec = w
@@ -1136,6 +1138,15 @@ pub fn register_all(
                                 .and_then(|n| u8::try_from(n).ok())
                                 .ok_or("inherited_dummy_cycles must be a byte")?;
                             controller = controller.inherit_volatile_dummy_cycles(cycles)?;
+                        }
+                        // A ROM or SD-card start clears the controller's inherited
+                        // enabled/idle state: stage one sets it up (issue #1800).
+                        if w.options
+                            .get("inherited_enabled")
+                            .and_then(toml::Value::as_bool)
+                            == Some(false)
+                        {
+                            controller = controller.not_inherited_enabled();
                         }
                         bus.register(w.base, w.size, Box::new(controller))?;
                     }

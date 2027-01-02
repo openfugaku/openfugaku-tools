@@ -54,8 +54,8 @@ pub struct Display {
     formats: [Option<PixelOrder>; 4],
     converted_osd: ConvertedOsd,
     needs_publication: bool,
-    blank: Option<(u32, u32)>,
-    input: Option<(u32, u32, Vec<raster::Snapshot>)>,
+    blank: Option<(u32, u32, [u8; 4])>,
+    input: Option<(u32, u32, [u8; 4], Vec<raster::Snapshot>)>,
     /// Host only: the picture sequence and last image, which no checkpoint
     /// holds. A new host starts its own sequence.
     frames: u64,
@@ -174,6 +174,34 @@ impl Display {
             ],
         })
     }
+    /// The LCDC backdrop colour the stock display driver programs behind the planes,
+    /// so a blank or partly covered screen is not opaque black. BT.601 full-range
+    /// YCbCr, same conversion as the per-plane zebra colours: the 10-bit luma in one
+    /// register and the 10-bit Cb/Cr packed as `(Cr10 << 16) | Cb10` in the next lower
+    /// one (bank 0 at +0x48/+0x4c, bank 1 at +0x50/+0x54). Register choice and layout
+    /// are inferred from two captured update/record backdrops (white and dark grey),
+    /// not measured on hardware (issue #1800, X-T5 block 3); an all-zero (reset,
+    /// unprogrammed) register pair keeps the opaque black canvas used before.
+    fn backdrop(&self) -> [u8; 4] {
+        let (chroma, luma) = if self.bank == 0 {
+            (0x48, 0x4c)
+        } else {
+            (0x50, 0x54)
+        };
+        let chroma = self.state.regs[chroma / 4];
+        let luma = self.state.regs[luma / 4];
+        if chroma == 0 && luma == 0 {
+            // Reset/unprogrammed backdrop: keep the historical opaque-black canvas.
+            return [0, 0, 0, 255];
+        }
+        let y = ((luma & 0x3ff) >> 2) as i32;
+        let cb = (((chroma & 0x3ff) >> 2) as i32) - 128;
+        let cr = ((((chroma >> 16) & 0x3ff) >> 2) as i32) - 128;
+        let r = (y + ((359 * cr + 128) >> 8)).clamp(0, 255) as u8;
+        let g = (y - ((88 * cb + 183 * cr + 128) >> 8)).clamp(0, 255) as u8;
+        let b = (y + ((454 * cb + 128) >> 8)).clamp(0, 255) as u8;
+        [r, g, b, 255]
+    }
     fn scanout(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         let decoder = fujimod_framebuffer_xp5::Decoder {
             bank: self.bank,
@@ -211,7 +239,8 @@ impl Display {
             return Err("scanout canvas exceeds8192".into());
         }
         let blank = planes.is_empty();
-        if blank && self.blank == Some((width, height)) {
+        let backdrop = self.backdrop();
+        if blank && self.blank == Some((width, height, backdrop)) {
             return Ok(());
         }
         if !blank {
@@ -224,23 +253,21 @@ impl Display {
             .into_iter()
             .map(|p| raster::capture_into(|a, row| cx.ram_read(a, row), p, width, height))
             .collect::<Result<Vec<_>, _>>()?;
-        if self
-            .input
-            .as_ref()
-            .is_some_and(|(w, h, old)| (*w, *h) == (width, height) && *old == captured)
-        {
+        if self.input.as_ref().is_some_and(|(w, h, bd, old)| {
+            (*w, *h, *bd) == (width, height, backdrop) && *old == captured
+        }) {
             // The same picture again: no publication, but the request is done.
             cx.clear_scanout_request(self.bank);
             return Ok(());
         }
         let mut rgba = vec![0; width as usize * height as usize * 4];
         for p in rgba.as_chunks_mut::<4>().0 {
-            p[3] = 255;
+            *p = backdrop;
         }
         for p in &captured {
             raster::composite_snapshot(p, width, height, &mut rgba)?;
         }
-        self.input = Some((width, height, captured));
+        self.input = Some((width, height, backdrop, captured));
         let changed = rgba.as_slice() != self.last_rgba.as_ref();
         if changed {
             self.frames = self
@@ -250,7 +277,7 @@ impl Display {
             self.last_rgba = rgba.into();
         } else if !self.needs_publication {
             if blank {
-                self.blank = Some((width, height));
+                self.blank = Some((width, height, backdrop));
             }
             return Ok(());
         }
@@ -270,7 +297,7 @@ impl Display {
             ));
         }
         if blank {
-            self.blank = Some((width, height));
+            self.blank = Some((width, height, backdrop));
         }
         Ok(())
     }
@@ -925,6 +952,53 @@ mod tests {
         assert!(d.input.is_some());
         assert_eq!(h.logs, ["display bank0 frame1 2x2"]);
     }
+    #[test]
+    fn programmed_backdrop_fills_the_canvas_and_republishes_on_change() {
+        // The decode is pinned to the two captured backdrops of issue #1800 (block 3):
+        // an update screen reads back white, a record screen dark grey.
+        let mut d = Display::new(0xff9a0000, Clocks::default(), Config::default()).unwrap();
+        d.state.regs[0x50 / 4] = 0x0200_0200;
+        d.state.regs[0x54 / 4] = 0x3fc;
+        assert_eq!(d.backdrop(), [255, 255, 255, 255]);
+        d.state.regs[0x50 / 4] = 0x01fc_01fc;
+        d.state.regs[0x54 / 4] = 0x88;
+        let grey = d.backdrop();
+        assert!(
+            grey[3] == 255 && grey[0] < 48 && grey[1] < 48 && grey[2] < 48 && grey[0] > 0,
+            "{grey:?}"
+        );
+
+        // A blank bank keeps its opaque-black canvas while the backdrop is unprogrammed.
+        let (mut d, mut h) = setup(1);
+        let base = d.base();
+        let mut pll =
+            crate::panel_clock::PanelPll::new(0xffa11000, d.clocks.clone(), Default::default())
+                .unwrap();
+        write(&mut pll, &mut h, 0xffa11000, 1);
+        write(&mut d, &mut h, base + 0x14, 2);
+        write(&mut d, &mut h, base + 0x24, 2);
+        write(&mut d, &mut h, base + 8, 0);
+        due(&mut d, &mut h);
+        due(&mut d, &mut h);
+        assert_eq!(h.frames.len(), 1);
+        assert_eq!(
+            h.frames[0].rgba.as_ref(),
+            [0, 0, 0, 255].repeat(4).as_slice()
+        );
+
+        // Programming a white backdrop republishes the same blank screen, now white.
+        write(&mut d, &mut h, base + 0x50, 0x0200_0200);
+        write(&mut d, &mut h, base + 0x54, 0x3fc);
+        for _ in 0..3 {
+            due(&mut d, &mut h);
+        }
+        assert_eq!(h.frames.len(), 2, "a background-only change republishes");
+        assert_eq!(
+            h.frames[1].rgba.as_ref(),
+            [255, 255, 255, 255].repeat(4).as_slice()
+        );
+    }
+
     #[test]
     fn bank1_blank_then_enabled_plane_and_disabled_scanout() {
         let (mut d, mut h) = setup(1);

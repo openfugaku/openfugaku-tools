@@ -146,6 +146,7 @@ impl Controller {
     pub fn new(flash_storage: Shared, part: Part) -> Self {
         let mut regs = vec![0; 64];
         regs[0x10 / 4] = 0x10001; // Explicit inherited enabled/idle controller assumption.
+        flash_storage.lock().unwrap().session.aperture_enabled = regs[0x10 / 4] & 1 != 0;
         Self {
             state: State {
                 regs,
@@ -168,6 +169,16 @@ impl Controller {
     pub fn inherit_volatile_dummy_cycles(mut self, cycles: u8) -> Result<Self, String> {
         self.state.volatile_dummy_cycles = Some(self.part.volatile_dummy_cycles(1, cycles)?);
         Ok(self)
+    }
+    /// Start the controller as a cold power-on leaves it, not as an earlier boot
+    /// stage would: the enable/idle word (`+0x10`) is clear, so stage one must
+    /// configure the serial flash before a read through it works. Used for an
+    /// SD-card start, where the mask ROM's SD path does not set the flash
+    /// controller up (openfugaku issue #1800, X-T5 block 2).
+    pub fn not_inherited_enabled(mut self) -> Self {
+        self.state.regs[0x10 / 4] = 0;
+        self.flash_storage.lock().unwrap().session.aperture_enabled = false;
+        self
     }
     /// The aperture's configured read opcode and dummy cycles must be a read
     /// the installed part answers.
@@ -495,6 +506,11 @@ impl Device for Controller {
             }
             _ => {
                 self.state.regs[o as usize / 4] = v;
+                if o == 0x10 {
+                    // The enable/idle word. A deferred SD-card start backs the CPU flash
+                    // aperture once stage one enables the controller (issue #1800, block 2).
+                    self.flash_storage.lock().unwrap().session.aperture_enabled = v & 1 != 0;
+                }
                 if o == 0xc8 {
                     self.state.configuration_complete = true;
                 }
@@ -588,6 +604,36 @@ mod tests {
         let storage = Arc::new(Mutex::new(Storage::new((0..64).collect()).unwrap()));
         let controller = Controller::new(storage.clone(), Part::from_jedec(0x2c5b1b).unwrap());
         (storage, controller)
+    }
+
+    #[test]
+    fn a_cold_start_controller_is_not_inherited_enabled() {
+        // openfugaku issue #1800 (X-T5 block 2): an SD-card start leaves the flash
+        // controller's enable/idle word (+0x10) clear until stage one sets it up,
+        // unlike the default inherited-enabled state.
+        let (_, enabled) = mt35xu();
+        assert_eq!(enabled.state.regs[0x10 / 4] & 1, 1);
+        let (_, controller) = mt35xu();
+        let cold = controller.not_inherited_enabled();
+        assert_eq!(cold.state.regs[0x10 / 4] & 1, 0);
+    }
+
+    #[test]
+    fn aperture_enabled_mirrors_the_enable_word() {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        // A default (inherited-enabled) start publishes the aperture as enabled.
+        let (storage, _controller) = mt35xu();
+        assert!(storage.lock().unwrap().session.aperture_enabled);
+        // A cold SD-card start publishes it as not enabled...
+        let (storage, controller) = mt35xu();
+        let mut controller = controller.not_inherited_enabled();
+        assert!(!storage.lock().unwrap().session.aperture_enabled);
+        // ...until stage one writes the enable/idle word.
+        let mut host = RecordingHost::default();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        controller.write(&mut cx, 0xff90a010, 4, 1);
+        assert_eq!(cx.refusal(), None);
+        assert!(storage.lock().unwrap().session.aperture_enabled);
     }
 
     #[test]

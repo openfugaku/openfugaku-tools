@@ -289,6 +289,30 @@ fn shadow_flash_aperture(
     session.board.write_physical(FLASH_APERTURE_BASE, &bytes)
 }
 
+/// Back the CPU flash aperture from the storage, writing through the board rather than the
+/// session. A deferred SD-card start calls this from its window action the first tick the
+/// controller reports enabled, instead of at board open (issue #1800, X-T5 block 2).
+fn fill_flash_aperture(
+    storage: &flash_storage::Medium,
+    board: &board::Board,
+) -> Result<(), String> {
+    let bytes = match storage {
+        flash_storage::Medium::Nor(storage) => {
+            let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
+            let bytes = storage.read(0, FLASH_APERTURE_SIZE)?;
+            storage.take_dirty_pages();
+            bytes
+        }
+        flash_storage::Medium::Nand(storage) => {
+            let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
+            let bytes = storage.read(0, FLASH_APERTURE_SIZE)?;
+            storage.take_dirty_pages();
+            bytes
+        }
+    };
+    board.write_physical(FLASH_APERTURE_BASE, &bytes)
+}
+
 /// Copy the pages the stock firmware programmed or erased since the last call into the aperture
 /// memory, so a CPU read through the aperture sees what a controller read sees. Called between
 /// run slices (1 ms of guest time), so a read in the slice that changes a page can still see the
@@ -317,6 +341,39 @@ fn sync_flash_aperture(
         }
     }
     Ok(())
+}
+
+/// The host window action that keeps the CPU flash aperture in step with the storage. With
+/// `defer`, the aperture starts unbacked and is filled once the controller reports enabled.
+fn flash_aperture_action(
+    storage: flash_storage::Medium,
+    interval: std::num::NonZeroU64,
+    defer: bool,
+) -> fujimod_emulator_session::WindowAction {
+    fujimod_emulator_session::WindowAction {
+        interval,
+        synchronize: Box::new(move |board| {
+            if defer && let flash_storage::Medium::Nor(nor) = &storage {
+                // Whether the fill has run is storage session state, not state of this closure:
+                // restoring a checkpoint rolls it back together with the aperture memory.
+                let (enabled, filled) = {
+                    let nor = nor.lock().map_err(|_| "flash storage lock poisoned")?;
+                    (nor.session.aperture_enabled, nor.session.aperture_filled)
+                };
+                if !filled {
+                    if enabled {
+                        fill_flash_aperture(&storage, board)?;
+                        nor.lock()
+                            .map_err(|_| "flash storage lock poisoned")?
+                            .session
+                            .aperture_filled = true;
+                    }
+                    return Ok(());
+                }
+            }
+            sync_flash_aperture(&storage, board)
+        }),
+    }
 }
 
 /// CPU aperture granule: the X-T5 runner covers bus-routed register space in whole 16 KiB pages.
@@ -507,7 +564,10 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
     let mut state = state.clone();
     state.load_firmware = false;
     state.preload.clear();
-    // Stage one configures the serial flash itself.
+    // Stage one configures the serial flash itself. On an SD-card start the mask
+    // ROM's SD path does not set the flash controller up, so it starts cold
+    // (not inherited-enabled) too (issue #1800, X-T5 block 2).
+    let sd_card_start = matches!(rom.entry, Entry::CardHandoff(_));
     if state.flash.take().is_some() {
         for window in state
             .device
@@ -515,6 +575,25 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             .filter(|window| window.kind == "flash-storage-controller")
         {
             window.options.remove("inherited_dummy_cycles");
+            if sd_card_start {
+                window
+                    .options
+                    .insert("inherited_enabled".into(), toml::Value::Boolean(false));
+            }
+        }
+    }
+    if sd_card_start {
+        // The mask ROM's SD path leaves the general DMA's bank global enable clear too,
+        // so stage one must enable it before a DMA copy from the flash aperture works
+        // (issue #1800, X-T5 block 2).
+        for window in state
+            .device
+            .iter_mut()
+            .filter(|window| window.kind == "general-dma")
+        {
+            window
+                .options
+                .insert("global_enable_at_reset".into(), toml::Value::Boolean(false));
         }
     }
     let mut options = toml::Table::new();
@@ -1578,12 +1657,20 @@ pub(crate) fn open_from(
         });
     }
     if rom.is_some() && !setup_without_flash {
-        shadow_flash_aperture(storage.as_ref(), &mut session)?;
         let storage = storage.ok_or("early startup flash backing is absent")?;
-        session.window_action = Some(fujimod_emulator_session::WindowAction {
-            interval: std::num::NonZeroU64::new((ticks_per_second / 1_000).max(1)).unwrap(),
-            synchronize: Box::new(move |board| sync_flash_aperture(&storage, board)),
-        });
+        // A mask-ROM start reaches stock setup through the flash aperture before it configures
+        // the controller, so the aperture is backed from the first instruction. An SD-card start
+        // does not: the mask ROM's SD path leaves the flash controller cold, so the CPU flash
+        // aperture starts unbacked and a read through it sees zeroes until stage one enables the
+        // controller. The window action then backs it once, the first tick the controller reports
+        // enabled (issue #1800, X-T5 block 2). Only the NOR controller publishes that state.
+        let defer = matches!(rom.map(|rom| &rom.entry), Some(Entry::CardHandoff(_)))
+            && matches!(storage, flash_storage::Medium::Nor(_));
+        if !defer {
+            fill_flash_aperture(&storage, &session.board)?;
+        }
+        let interval = std::num::NonZeroU64::new((ticks_per_second / 1_000).max(1)).unwrap();
+        session.window_action = Some(flash_aperture_action(storage, interval, defer));
     }
     Ok(Opened {
         session,
@@ -2073,5 +2160,228 @@ label = "NO NAME"
             .find(|window| window.base == 0xff9b_0000 && window.kind == "sdhci")
             .unwrap();
         assert!(!setup_sdhci.options.contains_key("initial_power_control"));
+    }
+
+    /// A session whose board has RAM behind the flash aperture and whose bus owns `medium`, so a
+    /// session checkpoint covers both.
+    fn aperture_session(medium: flash_storage::Medium) -> Session {
+        use fujimod_emulator::board::{bus::Bus, factory};
+        let graph: factory::Graph = serde_json::from_value(json!({
+            "processors":[{"model":"cortex-r5f","registers":[],"released":true,"mprofile":null,"rprofile":{"cp14_identity":21930,"tcm":{"btcm":{"bytes":4096,"reset":1879048193},"atcm":{"bytes":8192,"reset":4294934529u32}}}}],
+            "ram":[{"base":0,"size":4096},{"base":FLASH_APERTURE_BASE,"size":FLASH_APERTURE_SIZE}],
+            "dma_mappings":[{"address":FLASH_APERTURE_BASE,"physical":FLASH_APERTURE_BASE,"size":FLASH_APERTURE_SIZE,"permissions":3}],
+            "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
+            "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
+        }))
+        .unwrap();
+        let mut bus = Bus::new(Mode::Strict);
+        let flash = bus
+            .register(
+                FLASH_APERTURE_BASE,
+                FLASH_APERTURE_SIZE as u64,
+                Box::new(flash_storage::Aperture(medium)),
+            )
+            .unwrap();
+        let options = factory::Options::new(fujimod_catalog_configuration::RunEngine::Unicorn);
+        Session {
+            definition: json!({"fixture":"flash-aperture"}),
+            board: graph.build(options, bus, None).unwrap(),
+            controls: None,
+            contact_driver: None,
+            initial_positions: Default::default(),
+            resources: Default::default(),
+            nodes: BTreeMap::from([("flash".into(), flash)]),
+            contacts: BTreeMap::new(),
+            power_cycle: None,
+            window_action: None,
+            recording_frames: Default::default(),
+        }
+    }
+
+    #[test]
+    fn restoring_a_cold_checkpoint_backs_the_flash_aperture_again() {
+        // An SD-card start fills the aperture once the controller is enabled. A checkpoint taken
+        // before that rolls the aperture memory back to unbacked, so the next enable has to fill
+        // it again in the same session.
+        const PAGE: usize = 4096;
+        let image: Vec<u8> = (0..2 * PAGE).map(|i| (i % 251) as u8 + 1).collect();
+        let storage = Arc::new(Mutex::new(
+            flash_storage::Storage::new(image.clone()).unwrap(),
+        ));
+        let medium = flash_storage::Medium::Nor(storage.clone());
+        let mut session = aperture_session(medium.clone());
+        let mut action = flash_aperture_action(medium, std::num::NonZeroU64::MIN, true);
+        let mut tick = |session: &Session| (action.synchronize)(&session.board).unwrap();
+        let aperture = |session: &Session| {
+            let mut bytes = vec![0; 2 * PAGE];
+            session
+                .board
+                .read_physical(FLASH_APERTURE_BASE, &mut bytes)
+                .unwrap();
+            bytes
+        };
+        let enable = || storage.lock().unwrap().session.aperture_enabled = true;
+        let unbacked = vec![0; 2 * PAGE];
+
+        tick(&session);
+        assert_eq!(aperture(&session), unbacked);
+        let cold = session.checkpoint(None).unwrap();
+
+        enable();
+        tick(&session);
+        assert_eq!(aperture(&session), image);
+        let backed = session.checkpoint(None).unwrap();
+
+        session.restore(&cold).unwrap();
+        assert!(!storage.lock().unwrap().session.aperture_enabled);
+        tick(&session);
+        assert_eq!(aperture(&session), unbacked);
+        enable();
+        tick(&session);
+        assert!(
+            aperture(&session) == image,
+            "the restored aperture stays unbacked after the controller is enabled again"
+        );
+
+        // From a checkpoint taken after the fill, only pages changed since then are copied.
+        session.restore(&cold).unwrap();
+        session.restore(&backed).unwrap();
+        storage.lock().unwrap().seed(5, 0xa5).unwrap();
+        tick(&session);
+        let mut changed = image;
+        changed[5] = 0xa5;
+        assert!(aperture(&session) == changed);
+    }
+
+    #[test]
+    fn card_handoff_cold_starts_the_flash_controller_and_dma_banks() {
+        // Issue #1800 block 2: the mask ROM's SD-card path hands off with the serial
+        // flash controller and the general DMA's bank global-enable still cold, so an
+        // SD-card (CardHandoff) start must carry both facts down to stage one. A setup
+        // start runs from internal flash with the controller already enabled, so it must
+        // not. This exercises the whole rom_boot_state transform, not the pieces alone.
+        let state: BootState = toml::from_str(
+            r#"
+firmware = "xe5-112"
+ram = []
+[flash]
+volatile_dummy_cycles = 4
+[[device]]
+base = 0xff907000
+size = 0x1000
+kind = "gpio"
+[[device]]
+base = 0xffa00000
+size = 0x20000
+kind = "clock-banks"
+[[device]]
+base = 0xff9b0000
+size = 0x1e0
+kind = "sdhci"
+[device.options.controller]
+base = 0xff9b0000
+protocol = "sdhc"
+transfer_ticks = 1000
+clock_ticks = 1000
+rca = 1
+ram_bytes = 0x80000000
+[[device]]
+base = 0xff900000
+size = 0x1000
+kind = "spi-controller"
+[[device.options.endpoints]]
+[device.options.endpoints.part]
+kind = "power-controller"
+[[device]]
+base = 0xfa000000
+size = 0x100
+kind = "flash-storage-controller"
+[device.options]
+inherited_dummy_cycles = 8
+[[device]]
+base = 0xfa100000
+size = 0x100
+kind = "general-dma"
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+"#,
+        )
+        .unwrap();
+
+        // An SD-card (CardHandoff) start.
+        let handoff = rom_start::Handoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let rom = RomStart::from_card_handoff(handoff, vec![]).unwrap();
+        let card_state = rom_boot_state(&state, &rom).unwrap();
+        let controller = card_state
+            .device
+            .iter()
+            .find(|window| window.kind == "flash-storage-controller")
+            .expect("the flash controller window survives the transform");
+        assert_eq!(
+            controller
+                .options
+                .get("inherited_enabled")
+                .and_then(toml::Value::as_bool),
+            Some(false),
+            "an SD-card start cold-starts the flash controller"
+        );
+        // The stale inherited dummy-cycle hint is dropped on every flash start.
+        assert!(!controller.options.contains_key("inherited_dummy_cycles"));
+        let dma: Vec<_> = card_state
+            .device
+            .iter()
+            .filter(|window| window.kind == "general-dma")
+            .collect();
+        assert!(
+            !dma.is_empty(),
+            "the general DMA window survives the transform"
+        );
+        for window in dma {
+            assert_eq!(
+                window
+                    .options
+                    .get("global_enable_at_reset")
+                    .and_then(toml::Value::as_bool),
+                Some(false),
+                "an SD-card start leaves the general DMA bank global-enable clear"
+            );
+        }
+
+        // A setup start runs from internal flash and inherits the running controller.
+        let setup = rom_start::SetupHandoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let setup_rom = RomStart::from_setup_handoff(setup).unwrap();
+        let setup_state = rom_boot_state(&state, &setup_rom).unwrap();
+        let setup_controller = setup_state
+            .device
+            .iter()
+            .find(|window| window.kind == "flash-storage-controller")
+            .unwrap();
+        assert!(
+            !setup_controller.options.contains_key("inherited_enabled"),
+            "a setup start inherits the already-enabled flash controller"
+        );
+        for window in setup_state
+            .device
+            .iter()
+            .filter(|window| window.kind == "general-dma")
+        {
+            assert!(
+                !window.options.contains_key("global_enable_at_reset"),
+                "a setup start keeps the general DMA banks' default global enable"
+            );
+        }
     }
 }
