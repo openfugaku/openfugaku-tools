@@ -1,6 +1,6 @@
 //! Host FAT access to the very medium owned by the native SD controller.
 use super::Session;
-use fujimod_emulator_devices::capability::CardSlot;
+use fujimod_emulator_devices::capability::{CardSlot, GpioInputs};
 use fujimod_emulator_devices::parts::sd_card::Card;
 use fujimod_emulator_devices::parts::sd_card::faults::{DataFault, DataFaultEvent};
 use fujimod_emulator_storage::fat;
@@ -149,10 +149,11 @@ impl Session {
         self.node(name)?;
         self.contacts.get(name).ok_or("no SD host with that name")?;
         if let Some(pins) = self.resources.card_pins.get(name) {
-            pins.pads.admit_requests(&[
-                (pins.detect, present == pins.present_high),
-                (pins.protect, protected == pins.protected_high),
-            ])?;
+            let levels = pins.levels(present, protected);
+            self.board
+                .inspect_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                    gpio.admit_inputs(&levels)
+                })?;
         }
         Ok(())
     }
@@ -164,14 +165,40 @@ impl Session {
     ) -> Result<(), String> {
         let contacts = self.contacts.get(name).ok_or("no SD host with that name")?;
         if let Some(pins) = self.resources.card_pins.get(name) {
-            pins.pads.request_many(&[
-                (pins.detect, present == pins.present_high),
-                (pins.protect, protected == pins.protected_high),
-            ])?;
-            self.board.inputs_changed(pins.gpio)?;
+            let levels = pins.levels(present, protected);
+            self.board
+                .edit_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                    gpio.request_inputs(&levels)
+                })?;
         }
         contacts.set(present, protected);
         self.board.inputs_changed(self.node(name)?)
+    }
+    /// Move the pads that disagree with their slot's restored contacts, as a
+    /// card change at this moment does. Builds that moved only the contacts
+    /// saved such states, and the firmware then goes on using a card that is
+    /// gone. Pads that agree are not requested again.
+    pub(super) fn align_card_pads(&mut self) -> Result<(), String> {
+        for (name, pins) in &self.resources.card_pins {
+            let contacts = self.contacts.get(name).ok_or("no SD host with that name")?;
+            let mut levels = pins.levels(contacts.present(), contacts.protected());
+            self.board
+                .inspect_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                    for (pin, high) in std::mem::take(&mut levels) {
+                        if gpio.requested_level(pin)? != high {
+                            levels.push((pin, high));
+                        }
+                    }
+                    Ok(())
+                })?;
+            if !levels.is_empty() {
+                self.board
+                    .edit_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                        gpio.request_inputs(&levels)
+                    })?;
+            }
+        }
+        Ok(())
     }
     pub fn card_format(
         &mut self,

@@ -13,6 +13,10 @@
 //! with none of the options keeps the manifest unchanged, and a run without a slot-2 option keeps
 //! the slot-1 wiring it had before slot 2 could hold a card.
 //!
+//! A slot that starts empty can take a card during the run, so its host has the same line. That
+//! line is added only to the devices the board is built from (`run_devices`): the boot state and
+//! its hash stay as they were, and an earlier snapshot without a card still loads.
+//!
 //! The card contents are not part of the definition. They live in the SD host's checkpoint, so
 //! `--load-snapshot` replaces the image's contents with the card saved in the snapshot.
 //!
@@ -23,7 +27,7 @@
 //! alone go on the manifest's in-memory volume of that slot, which is not written anywhere.
 
 use super::{card_image::CardImage, manifest::BootState, rom_start};
-use fujimod_emulator_devices::parts::sd_card::Card;
+use fujimod_emulator_devices::{graph::DeviceWindow, parts::sd_card::Card};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -78,6 +82,35 @@ pub(super) fn insert_media(
         }
     }
     Ok(media)
+}
+
+/// The option that connects a slot host's interrupt output to its line.
+fn interrupt_line(slot: u64) -> Result<toml::Table, String> {
+    if slot != SLOT {
+        return Ok([("irq".to_owned(), toml::Value::Integer(SLOT_2_IRQ))]
+            .into_iter()
+            .collect());
+    }
+    Ok(rom_start::Fragment::bundled()?
+        .window_options
+        .into_iter()
+        .find(|options| options.base == SLOT)
+        .ok_or("rom-start.toml declares no interrupt line for the SD host at 0xff9b0000")?
+        .set)
+}
+
+/// The boot state's devices as the board is built from them: the host of a slot without a card
+/// has its interrupt line too, because the OS driver drives a card put in later through it.
+pub(super) fn run_devices(state: &BootState) -> Result<Vec<DeviceWindow>, String> {
+    let mut windows = state.device.clone();
+    for window in &mut windows {
+        if window.kind == "sdhci" && matches!(window.base, SLOT | SLOT_2) {
+            for (key, value) in interrupt_line(window.base)? {
+                window.options.entry(key).or_insert(value);
+            }
+        }
+    }
+    Ok(windows)
 }
 
 impl LoaderCard {
@@ -189,19 +222,7 @@ impl LoaderCard {
             .iter_mut()
             .find(|window| window.base == base && window.kind == "sdhci")
             .ok_or_else(|| format!("the boot manifest declares no SD host at {base:#x}"))?;
-        let set = if base == SLOT {
-            rom_start::Fragment::bundled()?
-                .window_options
-                .into_iter()
-                .find(|options| options.base == SLOT)
-                .ok_or("rom-start.toml declares no interrupt line for the SD host at 0xff9b0000")?
-                .set
-        } else {
-            [("irq".to_owned(), toml::Value::Integer(SLOT_2_IRQ))]
-                .into_iter()
-                .collect()
-        };
-        for (key, value) in set {
+        for (key, value) in interrupt_line(base)? {
             // A manifest that already wires the host keeps its own line.
             host.options.entry(key).or_insert(value);
         }
@@ -359,6 +380,89 @@ label = "NO NAME"
         );
         assert_eq!(both.device[1].options["irq"].as_integer(), Some(SLOT_2_IRQ));
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_card_put_in_a_slot_that_started_empty_interrupts_the_cpu() {
+        use fujimod_emulator::board::bus::Mode;
+        use fujimod_emulator_devices::{Cx, test_host::recording::RecordingHost};
+        use fujimod_emulator_xp5_board::{board, boot};
+        let state = state();
+        let before = serde_json::to_vec(&state).unwrap();
+        let windows = run_devices(&state).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&state).unwrap(),
+            before,
+            "the wiring hash of an empty-slot run must not change"
+        );
+        let resources = || board::Resources {
+            sd: board::sd::resolve(state.sd.clone(), &BTreeMap::new()).unwrap(),
+            counting_dial: None,
+            adc_samples: None,
+            pins: fujimod_emulator_devices::xp5::pins::Pins::shared(),
+            clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),
+            companion: None,
+            storage: None,
+            serial_hold: None,
+            film_lut: Default::default(),
+            card_raw_calibration: None,
+            alarm_controller: None,
+            power_resource: None,
+            displays: BTreeMap::new(),
+            pwm: Default::default(),
+            power: None,
+        };
+        let assemble = |windows| {
+            boot::assemble_devices(windows, boot::Dials::default(), resources(), Mode::Strict)
+                .unwrap()
+        };
+        // An earlier build gave the host of an empty slot no line.
+        let mut earlier = assemble(state.device.clone());
+        let mut assembly = assemble(windows);
+        for (slot, line) in [(SLOT, 262), (SLOT_2, 269)] {
+            let name = format!("{slot:#x}");
+            // Its saved state loads, and the line is in place afterwards.
+            let id = earlier.nodes[&name];
+            let host = earlier.bus.device_dyn_mut(id).unwrap();
+            let saved = host.checkpoint().unwrap();
+            let id = assembly.nodes[&name];
+            let host = assembly.bus.device_dyn_mut(id).unwrap();
+            host.restore_checkpoint(&saved).unwrap();
+            let contacts = &assembly.contacts[&name];
+            assert!(!contacts.present());
+            contacts.set(true, false);
+            let mut cpu = RecordingHost::default();
+            // Clock and power on, every status enabled, command complete signalled, then CMD0.
+            for (offset, size, value) in [
+                (0x2c, 2, 0x105),
+                (0x28, 4, 0xf02),
+                (0x34, 4, 0xffff_ffff),
+                (0x38, 4, 1),
+                (0x08, 4, 0),
+                (0x0c, 4, 0),
+            ] {
+                let mut cx = Cx::new(&mut cpu, 0, 0, id);
+                host.write(&mut cx, slot + offset, size, value);
+                assert_eq!(cx.refusal(), None, "{offset:#x}");
+                cpu.now += 1000;
+            }
+            assert!(!cpu.irq);
+            cpu.now += 1000;
+            let mut cx = Cx::new(&mut cpu, 0, 0, id);
+            host.advance(&mut cx);
+            assert_eq!(cx.refusal(), None);
+            assert!(cpu.irqs.contains(&(line, true)), "{:?}", cpu.irqs);
+            assert!(cpu.irqs.iter().all(|&(driven, _)| driven == line));
+        }
+        // A line the manifest names stays, and other devices are not touched.
+        let mut named = self::state();
+        named.device[1]
+            .options
+            .insert("irq".into(), toml::Value::Integer(7));
+        named.device[0].kind = "gpio".into();
+        let windows = run_devices(&named).unwrap();
+        assert_eq!(windows[1].options["irq"].as_integer(), Some(7));
+        assert!(!windows[0].options.contains_key("irq"));
     }
 
     #[test]

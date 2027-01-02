@@ -1275,7 +1275,7 @@ pub(crate) fn open_from(
         Some(RunScene::Xp5(scene)) => scene,
         _ => return Err("X100VI run configuration has no XP5 scene".into()),
     };
-    let mut windows = state.device.clone();
+    let mut windows = super::loader_card::run_devices(state)?;
     xp5_boot::apply_run_scene(resolved, &mut windows, run_scene, ticks_per_second)?;
     let outputs = crate::output::Outputs::default();
     let (card_assets, card_images) = card_media(rom, loader_cards);

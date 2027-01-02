@@ -2770,6 +2770,7 @@ fn gpio_feedback(
 /// An XP5 device bus assembled from the selected SoC profile.
 pub struct DeviceAssembly {
     pub contacts: BTreeMap<String, fujimod_emulator_devices::parts::card_contacts::Contacts>,
+    pub card_pins: BTreeMap<String, fujimod_emulator_exr2_resources::CardPins>,
     pub bus: Bus,
     pub domain: Option<DomainSeed>,
     pub slots: Vec<DeviceSlot>,
@@ -2902,6 +2903,12 @@ fn assemble_devices_with_domains(
         .filter(|window| matches!(window.kind.as_str(), "gpio" | "gpio-port3"))
         .map(|window| graph.at(window.base))
         .collect::<Result<Vec<_>, _>>()?;
+    let gpio = windows
+        .iter()
+        .find(|window| window.kind == "gpio")
+        .map(|window| graph.at(window.base))
+        .transpose()?;
+    let card_pins = xp5_board::sd::card_pins(&windows, gpio)?;
     let mut nodes = BTreeMap::new();
     for window in &windows {
         match graph.at(window.base) {
@@ -2965,6 +2972,7 @@ fn assemble_devices_with_domains(
     };
     Ok(DeviceAssembly {
         contacts,
+        card_pins,
         bus,
         domain,
         slots,
@@ -3213,6 +3221,7 @@ pub fn open(
     )?;
     let DeviceAssembly {
         contacts,
+        card_pins,
         bus,
         domain,
         slots,
@@ -3274,6 +3283,7 @@ pub fn open(
     if let Some((name, supply)) = supply {
         session.resources.register_power_supply(name, supply)?;
     }
+    session.resources.card_pins = card_pins;
     Ok((session, inputs))
 }
 

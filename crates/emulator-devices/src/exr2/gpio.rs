@@ -304,6 +304,16 @@ impl crate::capability::GpioInputs for Gpio {
     fn request_inputs(&mut self, changes: &[(Pin, bool)]) -> Result<(), String> {
         self.pads.request_many(changes)
     }
+    fn requested_level(&self, pin: Pin) -> Result<bool, String> {
+        let level = self.pads.input_level(pin)?;
+        let state = self.pads.state.lock().unwrap();
+        let queued = state
+            .pending
+            .iter()
+            .rev()
+            .find(|(queued, _)| *queued == pin);
+        Ok(queued.map_or(level, |&(_, high)| high))
+    }
 }
 impl Device for Gpio {
     fn gpio_inputs(&self) -> Option<&(dyn crate::capability::GpioInputs + 'static)> {

@@ -189,6 +189,7 @@ impl Session {
             controls: header.controls,
             contact_driver: header.contact_driver,
             initial_positions: header.initial_positions,
+            imported: true,
         };
         self.validate_snapshot(&saved)?;
         Ok(saved)

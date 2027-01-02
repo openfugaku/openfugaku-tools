@@ -453,6 +453,175 @@ mod tests {
         assert!(!inputs.gpio_level(0, 7).unwrap());
     }
 
+    #[test]
+    fn a_card_change_drives_only_its_own_slots_detect_pad() {
+        const SLOTS: [u64; 2] = [0xffd0_0000, 0xffd0_4000];
+        let mut value = specification();
+        // The second slot's pad is active high.
+        for (base, port, pin, active_high) in [(SLOTS[0], 11, 12, false), (SLOTS[1], 9, 3, true)] {
+            value["windows"].as_array_mut().unwrap().push(json!({
+                "kind":"sdhci","base":base,"size":0x1e0,"options":{
+                    "detect_gpio":{"port":port,"pin":pin,"active_high":active_high},
+                    "controller":{"base":base,"protocol":"sdhc","transfer_ticks":4,
+                        "clock_ticks":2,"rca":1,"ram_bytes":0x1_0000_0000u64}}}));
+        }
+        value["sd"] = SLOTS
+            .map(|base| {
+                json!({"base":base,"files":[],"present":true,"protected":false,"format":{
+                    "sectors":0x80_0000,"max_dirty_sectors":65536,"partition_start":8192,
+                    "sectors_per_cluster":64,"label":"CARD"}})
+            })
+            .into();
+        let (mut session, inputs) = open(value).unwrap();
+        let slots = SLOTS.map(|base| format!("{base:#x}"));
+        let pads = |inputs: &Inputs| {
+            [(11, 12), (9, 3)].map(|(port, pin)| inputs.gpio_level(port, pin).unwrap())
+        };
+        let others = |inputs: &Inputs| {
+            (0..20)
+                .map(|port| {
+                    let own = match port {
+                        11 => 1 << 12,
+                        9 => 1 << 3,
+                        _ => 0,
+                    };
+                    inputs.gpio_input_levels(port).unwrap() | own
+                })
+                .collect::<Vec<_>>()
+        };
+        let idle = others(&inputs);
+        assert_eq!(pads(&inputs), [false, true]);
+        // Taking a card out moves its pad, and only that one.
+        session.card_contacts(&slots[0], false, false).unwrap();
+        assert_eq!(pads(&inputs), [true, true]);
+        let out = session.checkpoint(None).unwrap();
+        // The lock switch is not on a pad.
+        let medium = session.card_medium(&slots[0]).unwrap();
+        session.insert_card(&slots[0], medium, true, true).unwrap();
+        assert_eq!(pads(&inputs), [false, true]);
+        assert_eq!(others(&inputs), idle);
+        let medium = session.card_medium(&slots[1]).unwrap();
+        session
+            .insert_card(&slots[1], medium, false, false)
+            .unwrap();
+        assert_eq!(pads(&inputs), [false, false]);
+        assert_eq!(others(&inputs), idle);
+        // A saved state brings back the contact and the pad together.
+        session.restore(&out).unwrap();
+        assert_eq!(pads(&inputs), [true, true]);
+        assert!(!session.card_state(&slots[0]).unwrap().present);
+        assert!(session.card_state(&slots[1]).unwrap().present);
+    }
+
+    const DETECT_SLOTS: [(u64, u8, u8, bool); 2] =
+        [(0xffd0_0000, 11, 12, false), (0xffd0_4000, 9, 3, true)];
+
+    /// Two slots with their own detect pads, the second one active high.
+    fn two_slots(present: [bool; 2]) -> serde_json::Value {
+        let mut value = specification();
+        value["sd"] = json!([]);
+        for ((base, port, pin, active_high), present) in DETECT_SLOTS.into_iter().zip(present) {
+            value["windows"].as_array_mut().unwrap().push(json!({
+                "kind":"sdhci","base":base,"size":0x1e0,"options":{
+                    "detect_gpio":{"port":port,"pin":pin,"active_high":active_high},
+                    "controller":{"base":base,"protocol":"sdhc","transfer_ticks":4,
+                        "clock_ticks":2,"rca":1,"ram_bytes":0x1_0000_0000u64}}}));
+            value["sd"].as_array_mut().unwrap().push(json!({
+                "base":base,"files":[],"present":present,"protected":false,"format":{
+                    "sectors":0x80_0000,"max_dirty_sectors":65536,"partition_start":8192,
+                    "sectors_per_cluster":64,"label":"CARD"}}));
+        }
+        value
+    }
+
+    /// A core at EL1, the level a portable state can hold.
+    fn open_two_slots(present: [bool; 2]) -> (fujimod_emulator_session::Session, Inputs) {
+        let (session, inputs) = open(two_slots(present)).unwrap();
+        session
+            .board
+            .write_register(0, fujimod_emulator_cpu::Register::Pstate, 0x3c5)
+            .unwrap();
+        (session, inputs)
+    }
+
+    fn detect_pads(inputs: &Inputs) -> [bool; 2] {
+        DETECT_SLOTS.map(|(_, port, pin, _)| {
+            inputs
+                .gpio_level(usize::from(port), usize::from(pin))
+                .unwrap()
+        })
+    }
+
+    /// The state an earlier build saved after a card change: it moved only the
+    /// contacts, and the pads stayed as the board was built.
+    fn saved_with_unmoved_pads(start: [bool; 2], change: [bool; 2]) -> Vec<u8> {
+        let (session, inputs) = open_two_slots(start);
+        let built = detect_pads(&inputs);
+        for ((base, ..), present) in DETECT_SLOTS.into_iter().zip(change) {
+            session.contacts[&format!("{base:#x}")].set(present, false);
+        }
+        assert_eq!(detect_pads(&inputs), built);
+        session.checkpoint(None).unwrap().export().unwrap()
+    }
+
+    #[test]
+    fn a_loaded_state_whose_card_was_taken_out_moves_its_detect_pad() {
+        for (left, pads) in [
+            ([false, true], [true, true]),
+            ([true, false], [false, false]),
+            ([false, false], [true, false]),
+        ] {
+            let saved = saved_with_unmoved_pads([true, true], left);
+            let (mut session, inputs) = open_two_slots([true, true]);
+            let point = session.import_snapshot(&saved).unwrap();
+            session.restore(&point).unwrap();
+            assert_eq!(detect_pads(&inputs), pads);
+            for ((base, ..), present) in DETECT_SLOTS.into_iter().zip(left) {
+                let state = session.card_state(&format!("{base:#x}")).unwrap();
+                assert_eq!(state.present, present);
+            }
+        }
+    }
+
+    #[test]
+    fn a_loaded_state_whose_card_was_put_in_moves_its_detect_pad() {
+        let saved = saved_with_unmoved_pads([false, false], [true, false]);
+        let (mut session, inputs) = open_two_slots([false, false]);
+        assert_eq!(detect_pads(&inputs), [true, false]);
+        let point = session.import_snapshot(&saved).unwrap();
+        session.restore(&point).unwrap();
+        assert_eq!(detect_pads(&inputs), [false, false]);
+    }
+
+    #[test]
+    fn a_state_whose_pads_and_contacts_agree_is_unchanged_by_loading() {
+        for change in [[true, false], [false, false], [false, true]] {
+            let (mut source, inputs) = open_two_slots([true, false]);
+            for ((base, ..), present) in DETECT_SLOTS.into_iter().zip(change) {
+                source
+                    .card_contacts(&format!("{base:#x}"), present, false)
+                    .unwrap();
+            }
+            let pads = detect_pads(&inputs);
+            let saved = source.checkpoint(None).unwrap().export().unwrap();
+            let (mut session, inputs) = open_two_slots([true, false]);
+            let point = session.import_snapshot(&saved).unwrap();
+            session.restore(&point).unwrap();
+            assert_eq!(detect_pads(&inputs), pads);
+            assert!(session.checkpoint(None).unwrap().export().unwrap() == saved);
+        }
+    }
+
+    #[test]
+    fn a_keyframe_of_the_same_session_keeps_a_pad_the_host_set_by_hand() {
+        let (mut session, inputs) = open_two_slots([true, true]);
+        inputs.gpio(&mut session, 11, 12, true).unwrap();
+        let keyframe = session.checkpoint(None).unwrap();
+        inputs.gpio(&mut session, 11, 12, false).unwrap();
+        session.restore(&keyframe).unwrap();
+        assert_eq!(detect_pads(&inputs), [true, true]);
+    }
+
     fn open(
         value: serde_json::Value,
     ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {

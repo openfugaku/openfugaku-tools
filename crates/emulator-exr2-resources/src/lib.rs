@@ -7,6 +7,7 @@ use fujimod_emulator_devices::exr2::{clock, gpio, irq, irq_routes, pulse};
 use fujimod_emulator_devices::parts::hdmi_sink::HdmiSink;
 use fujimod_emulator_devices::parts::lens_bridge;
 use fujimod_emulator_devices::parts::optics;
+use fujimod_emulator_devices::parts::pins::Pin;
 use fujimod_emulator_devices::parts::sd_card::Card;
 use fujimod_emulator_devices::power_supply::SharedSupply;
 use std::{
@@ -86,13 +87,26 @@ impl Wire {
     }
 }
 
+/// The GPIO pads a card slot's contacts drive.
 pub struct CardPins {
+    /// Board node of the GPIO controller.
     pub gpio: usize,
-    pub pads: gpio::Pads,
-    pub detect: fujimod_emulator_devices::parts::pins::Pin,
+    pub detect: Pin,
     pub present_high: bool,
-    pub protect: fujimod_emulator_devices::parts::pins::Pin,
-    pub protected_high: bool,
+    /// The lock switch's pad and its locked level. `None`: the slot's switch
+    /// reaches no GPIO pad.
+    pub protect: Option<(Pin, bool)>,
+}
+impl CardPins {
+    /// The pad levels of a slot in this state.
+    pub fn levels(&self, present: bool, protected: bool) -> Vec<(Pin, bool)> {
+        let mut levels = vec![(self.detect, present == self.present_high)];
+        levels.extend(
+            self.protect
+                .map(|(pin, locked_high)| (pin, protected == locked_high)),
+        );
+        levels
+    }
 }
 #[derive(Default)]
 pub struct Resources {

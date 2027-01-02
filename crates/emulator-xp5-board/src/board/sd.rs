@@ -5,9 +5,10 @@
 use fujimod_emulator_devices::{
     bus::InterruptLine,
     graph::{DeviceGraph, DeviceWindow, Mapping},
-    parts::{card_contacts::Contacts, sd_card::Card},
+    parts::{card_contacts::Contacts, pins::Pin, sd_card::Card},
     xp5::pins::SharedPins,
 };
+use fujimod_emulator_exr2_resources::CardPins;
 use fujimod_emulator_ip::sdhci::{
     host::{Options, SdHost, Wiring},
     uhs2,
@@ -86,6 +87,41 @@ struct Host {
     detect_gpio: Option<DetectGpio>,
     #[serde(default)]
     initial_power_control: Option<u8>,
+}
+/// The detect pad of each slot that declares one, by its SD host's node name.
+/// `gpio` is the board node of the controller that samples the pads.
+pub fn card_pins(
+    windows: &[DeviceWindow],
+    gpio: Option<usize>,
+) -> Result<BTreeMap<String, CardPins>, String> {
+    let mut slots = BTreeMap::new();
+    for window in windows.iter().filter(|window| window.kind == "sdhci") {
+        let Some(detect) = window.options.get("detect_gpio") else {
+            continue;
+        };
+        let detect: DetectGpio = detect
+            .clone()
+            .try_into()
+            .map_err(|e| format!("SD card-detect GPIO: {e}"))?;
+        let pad = |number: usize| {
+            u8::try_from(number)
+                .map_err(|_| "SD card-detect GPIO is outside the declared pin range")
+        };
+        slots.insert(
+            format!("{:#x}", window.base),
+            CardPins {
+                gpio: gpio.ok_or("SD card-detect GPIO has no GPIO controller")?,
+                detect: Pin {
+                    port: pad(detect.port)?,
+                    pin: pad(detect.pin)?,
+                },
+                present_high: detect.active_high,
+                // The host's present-state register shows the lock switch.
+                protect: None,
+            },
+        );
+    }
+    Ok(slots)
 }
 pub(super) fn register(
     graph: &mut DeviceGraph,

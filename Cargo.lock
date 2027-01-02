@@ -3697,6 +3697,7 @@ dependencies = [
  "fujimod-emulator-board-graph",
  "fujimod-emulator-cpu",
  "fujimod-emulator-devices",
+ "fujimod-emulator-exr2-resources",
  "fujimod-emulator-graphics",
  "fujimod-emulator-image-codecs",
  "fujimod-emulator-imaging",
