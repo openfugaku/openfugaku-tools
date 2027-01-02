@@ -261,7 +261,7 @@ fn a_plain_file_is_as_long_as_its_strips_say() {
     let at = list(273);
     assert_eq!((at[1] - at[0], at[2] - at[1]), (240, 240));
     assert_eq!(b.len(), at[2] as usize + 60);
-    assert_eq!(ifd.len(), 23);
+    assert_eq!(ifd.len(), 25);
     assert_eq!(
         t.ascii(find(&ifd, 305).unwrap()).unwrap(),
         "fujimod-multishot"

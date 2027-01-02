@@ -25,7 +25,7 @@ pub struct DngInfo {
     pub model: String,
     /// White-balance multipliers `[R, G, B]`; the neutral is their inverse.
     pub wb: [f32; 3],
-    /// XYZ (D65) to camera RGB.
+    /// XYZ (D65) to camera RGB; see [`crate::color`].
     pub color_matrix: [f64; 9],
 }
 
@@ -203,6 +203,24 @@ impl DngWriter {
             .iter()
             .map(|&g| (((1.0 / g as f64) * 1_000_000.0).round() as u32, 1_000_000))
             .collect();
+        // The samples are the sensor's own linear RGB: black subtracted, no
+        // white balance, no color conversion, 1.0 (65535) at the clip level
+        // of the shortest exposure used. The color tags describe that space:
+        // - UniqueCameraModel (50708): names the body, because the samples are
+        //   that body's native RGB and its camera profiles apply.
+        // - BlackLevel (50714) 0 and WhiteLevel (50717) 65535 per sample: the
+        //   merge already removed the sensor's black and scaled to clipping.
+        // - ColorMatrix1 (50721): XYZ to camera RGB without white balance,
+        //   the direction DNG defines and LibRaw's table uses.
+        // - AnalogBalance (50727) 1: no gain was applied to the samples. The
+        //   as-shot white balance must not go here, or readers count it twice.
+        // - AsShotNeutral (50728): camera RGB of a neutral object, so the
+        //   inverse of the multipliers (green 1); valid only because the
+        //   samples are not white-balanced.
+        // - BaselineExposure (50730) 0 EV: a single frame's samples keep its
+        //   exposure, so readers must not brighten or darken the merge.
+        // - CalibrationIlluminant1 (50778) 21, D65: the light the matrix is
+        //   for. One matrix, so there is no second illuminant.
         let entries: Vec<(u16, Value)> = vec![
             (254, Value::Long(vec![0])),
             (256, Value::Long(vec![width as u32])),
@@ -229,7 +247,9 @@ impl DngWriter {
                         .collect(),
                 ),
             ),
+            (50727, Value::Rational(vec![(1, 1); 3])),
             (50728, Value::Rational(neutral)),
+            (50730, Value::SRational(vec![(0, 1)])),
             (50778, Value::Short(vec![21])),
         ];
         Self::start(path.as_ref(), [width, height], strip_rows, entries, options)
@@ -442,5 +462,59 @@ impl StripSink for DngWriter {
             .map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16)
             .collect();
         self.write_rows(y0, rows, &px)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::CameraColor;
+    use crate::tiff::{Entry, Tiff, find};
+
+    #[test]
+    fn header_holds_the_color_calibration() {
+        let path =
+            std::env::temp_dir().join(format!("multishot-dng-color-{}.dng", std::process::id()));
+        let info = DngInfo {
+            make: "FUJIFILM".into(),
+            model: "X-H2S".into(),
+            wb: [2.0, 1.0, 1.6],
+            color_matrix: CameraColor::for_model("X-H2S").xyz_to_camera,
+        };
+        let mut dng = DngWriter::create(&path, 2, 2, 2, &info).unwrap();
+        dng.write_strip(0, 2, &[0.5; 12]).unwrap();
+        dng.finish().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+
+        let t = Tiff::new(&bytes).unwrap();
+        let ifd = t.ifd(t.first_ifd().unwrap()).unwrap();
+        assert!(ifd.windows(2).all(|w| w[0].tag < w[1].tag));
+        let entry = |tag| -> Entry { *find(&ifd, tag).unwrap() };
+        // Every rational here is longer than 4 bytes, so it sits at an offset.
+        let rationals = |tag, kind| -> Vec<(i32, i32)> {
+            let e = entry(tag);
+            assert_eq!(e.kind, kind, "tag {tag}");
+            let at = t.u32(e.value_at).unwrap() as usize;
+            (0..e.count as usize)
+                .map(|k| {
+                    let v = |o| t.u32(at + 8 * k + o).unwrap() as i32;
+                    (v(0), v(4))
+                })
+                .collect()
+        };
+        assert_eq!(
+            rationals(50721, 10),
+            [12836, -5909, -1032, -3087, 11132, 2236, -35, 872, 5330].map(|n| (n, 10000))
+        );
+        assert_eq!(rationals(50727, 5), [(1, 1); 3]);
+        assert_eq!(
+            rationals(50728, 5),
+            [500_000, 1_000_000, 625_000].map(|n| (n, 1_000_000))
+        );
+        assert_eq!(rationals(50730, 10), [(0, 1)]);
+        assert_eq!(t.uints(&entry(50778)).unwrap(), [21]);
+        assert_eq!(t.uints(&entry(50714)).unwrap(), [0; 3]);
+        assert_eq!(t.uints(&entry(50717)).unwrap(), [65535; 3]);
     }
 }

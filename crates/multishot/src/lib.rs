@@ -19,6 +19,7 @@
 //!   demosaiced frame.
 
 pub mod align;
+pub mod color;
 pub mod demosaic;
 pub mod dng;
 pub mod dng_reader;

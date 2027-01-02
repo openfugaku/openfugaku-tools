@@ -82,13 +82,14 @@ are refused.
 4. **Output** (`dng.rs`, `preview.rs`): a three-sample LinearRaw DNG, 16
    bits per sample, written one strip per merge strip after a header that
    already holds every strip offset; plus an sRGB PNG preview. The DNG uses
-   the as-shot neutral and an sRGB-primaries color matrix (no calibrated
-   X-H2S matrix yet), so color is approximate; resolution and noise are
-   measured on the linear data. `DngOptions` adds what other merges need and
-   this one does not write: lossless JPEG tiles (`ljpeg.rs`; every tile is
-   decoded and compared before it is written), EXIF, GPS and other tags,
-   opcodes, a baseline exposure, and a file that has its name only once it is
-   complete (`unfinished.rs`). `dng_reader.rs` reads these DNGs again, and
+   the as-shot neutral and, for the X-H2S, LibRaw's calibrated color matrix
+   (D65, `color.rs`); another model keeps the sRGB-primaries matrix and its
+   color is approximate. Resolution and noise are measured on the linear
+   data. `DngOptions` adds what other merges need and this one does not
+   write: lossless JPEG tiles (`ljpeg.rs`; every tile is decoded and compared
+   before it is written), EXIF, GPS and other tags, opcodes, a baseline
+   exposure, and a file that has its name only once it is complete
+   (`unfinished.rs`). `dng_reader.rs` reads these DNGs again, and
    `DngWriter::create_like` writes one with the tags of another.
 5. **Measurement** (`measure.rs`, `demosaic.rs`, `markesteijn.rs`): ISO
    12233 slanted-edge MTF and flat-patch noise of the merge, of the
@@ -129,6 +130,71 @@ reports the green noise floor against each one's clip level in stops,
 plus the clipped fraction of a bright region. `align-jpeg` registers camera JPEGs with
 the same matcher, fit and refinement when no RAW exists. `synth` writes
 uncompressed RAFs of the synthetic chart for end-to-end checks.
+
+Six options of `merge`, `measure` and `measure-hdr` are meant for pixel-shift
+sequences. All are off by default; the merge is then unchanged.
+
+`--frame-sharpness P` gives each frame one weight for the whole picture,
+`(E_frame / E_reference) ^ P` limited to 0.1 to 1, where `E` is the block-luma
+Laplacian energy summed over the reference's detailed blocks. Frames softer
+than the reference (focus drift) count less, but none drops out completely,
+so every shift position stays. `report.json` lists the weights as
+`frame_sharpness_weight`. Unlike `--sharpness`, which compares block by block,
+the weight does not depend on the merged region.
+
+`--prior fixed` counts the weak prior from the reference's block means once.
+The default, `--prior scaled`, multiplies it by the sum of the frame weights
+(the number of frames), which keeps its share, and its blur, the same however
+many frames are merged. Where no sample lies within the kernel, the prior
+fills in either way.
+
+`--home-weight W` sets the weight of the frames at the reference position
+(shift at the picture center under 0.2 sites on both axes, the reference
+included). `auto` is one over their number, so that a sequence that returns
+home between its positions weighs all positions alike.
+
+`--static-scene` is a second name for `--no-robustness`: no motion rejection,
+for sequences from a tripod.
+
+`--kernel dense` merges with one round kernel, half an output pixel wide
+(0.25 sites at `--scale 2`), instead of the adaptive kernel, which is up to
+three times wider away from clear edges. It is used only where the frames'
+samples fill the output grid: the green samples under the narrow kernel must
+sum to a weight of 1 (0.5 to 1 is a gradual change; one sample per output pixel
+gives about 1.5), and 98% of the surrounding 6x6 sites must pass (95% to 98% is
+a gradual change). Everything else keeps the adaptive kernel, so one frame
+alone always does. Red and blue pass the same test on their own samples, and
+together: the 20 X-Trans positions fill the grid in every color, the 16
+positions of the 31-frame sequence only in green. The option implies
+`--prior fixed` and refuses `--prior scaled`: against a prior that grows with
+the frame count, a narrow kernel makes the merge softer (6.7% lower MTF50 in a
+test with real frames), not sharper. Random noise rises, because fewer samples
+are averaged. It is meant for `--scale 2`; at 1.5 its 0.33 sites are wider than
+the adaptive kernel across a clear edge (0.19).
+
+`--sharpen AMOUNT` (0 to 2) adds `AMOUNT` times the difference between the
+merged picture and a 3-tap blur of it as the last step, on linear data, limited
+at 0. The blur has the width of the merge kernel at its narrowest (0.19 sites,
+or half an output pixel with `--kernel dense`). This raises contrast, overshoot
+and noise and adds no detail. `measure` sharpens the merge and the reference
+alone through the same merge ("single-frame-merge") alike, also when the latter
+falls back from the dense to the adaptive kernel. The Markesteijn and simple
+demosaics stay unsharpened, so a sharpened merge that measures better than
+Markesteijn is not evidence of more detail; compare those with `--sharpen 0`.
+
+For a tripod sequence shot with sensor shift, use `--prior fixed
+--frame-sharpness 8 --home-weight auto`. On five real X-H2S sequences (20
+X-Trans positions, and 31 frames that return home between 15 positions; a
+monitor chart, f/1.8) this merge is as sharp as the average frame of its
+sequence (-1.4% to +1.4% MTF50 at 20 edges, against -3.0% to -1.0% with the
+defaults), 4.9 times less noisy than one frame and 29% less ragged than
+Markesteijn's demosaic. It is not as sharp as the sharpest frame: in four of
+the five sequences the reference is 4% sharper than the other frames. The
+chart's own pixel grid, at 0.715 cycles per site, shows what the shift adds:
+one frame holds it as a false pattern at 0.285 (9% of the brightness), the
+merge removes six sevenths of that and shows the true line near edges (3%);
+`--kernel dense` shows it in flat areas as well (2.7% against 0.2%) and leaves
+noise about 2 times lower than one frame's instead of 5.
 
 ## Measured results
 
@@ -462,7 +528,8 @@ the decoded planes must agree with the camera's own JPEGs.
   softness. On the real stopped-down burst the merge is 3% to 9% softer
   than Markesteijn's demosaic of the best frame, and neither local
   alignment nor sharpness weighting closes that gap.
-- The DNG color matrix is a placeholder.
+- The DNG color matrix is calibrated for the X-H2S only (LibRaw's table, not
+  measured on one camera); other models keep the sRGB-primaries placeholder.
 - Local alignment is optional and translation-only per tile; robustness
   still compares frames through their global transforms.
 - Coverage and inlier gates are caller policy; shallow depth-of-field bursts

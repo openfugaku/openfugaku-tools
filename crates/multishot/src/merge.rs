@@ -117,6 +117,59 @@ pub enum ColorMerge {
     GreenGuided,
 }
 
+/// How the reference prior's weight follows the number of merged frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PriorScaling {
+    /// `prior_weight` times the sum of the frame weights (the frame count
+    /// when every frame weighs 1): the prior's share of the result does not
+    /// depend on how many frames are merged.
+    #[default]
+    Scaled,
+    /// `prior_weight` once: every frame lowers the prior's share. Where no
+    /// sample lies within the kernel the prior still fills in.
+    Fixed,
+}
+
+/// Weight of the frames at the reference position: those whose shift at the
+/// picture center is under [`HOME_SHIFT`] on both axes, the reference
+/// included.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HomeWeight {
+    Weight(f32),
+    /// One over the number of such frames, so that together they count as
+    /// one position of a shift plan.
+    Auto,
+}
+
+impl Default for HomeWeight {
+    fn default() -> Self {
+        Self::Weight(1.0)
+    }
+}
+
+/// Which kernel splats the samples.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KernelMode {
+    /// The structure-adaptive kernel ([`KernelShape`]) everywhere.
+    #[default]
+    Adaptive,
+    /// One round kernel half an output pixel wide (`0.5 / scale` sites)
+    /// where the samples of several frames fill the output grid
+    /// ([`dense_shares`]), the adaptive kernel elsewhere. The prior then
+    /// counts once, as with [`PriorScaling::Fixed`], whatever `prior` says:
+    /// a narrow kernel gathers fewer samples against it.
+    Dense,
+}
+
+/// Largest accepted [`ResolutionParams::sharpen`].
+pub const MAX_SHARPEN: f32 = 2.0;
+
+/// Largest shift, in sites, of a frame at the reference position.
+const HOME_SHIFT: f64 = 0.2;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResolutionParams {
     /// Output pixels per sensor site along each axis.
@@ -142,6 +195,22 @@ pub struct ResolutionParams {
     /// Local sharpness weighting; `None` weights every frame alike.
     #[serde(default)]
     pub sharpness: Option<SharpnessParams>,
+    /// Power of the whole-frame sharpness weight
+    /// `clamp((E_frame / E_reference) ^ power, 0.1, 1)`, with `E` the
+    /// block-luma Laplacian energy over the detailed blocks of the whole
+    /// picture (whatever the merged region); 0 weights every frame alike.
+    #[serde(default)]
+    pub frame_sharpness: f32,
+    #[serde(default)]
+    pub prior: PriorScaling,
+    #[serde(default)]
+    pub home_weight: HomeWeight,
+    #[serde(default)]
+    pub kernel: KernelMode,
+    /// Amount `A` of the last step `v + A (v - blur(v))`, whose blur matches
+    /// the kernel's own ([`sharpen_tap`]); 0 skips it.
+    #[serde(default)]
+    pub sharpen: f32,
     /// Per-tile residual alignment on top of each frame's global transform;
     /// `None` uses the global transforms only.
     #[serde(default)]
@@ -162,6 +231,11 @@ impl Default for ResolutionParams {
             color: ColorMerge::default(),
             bracket: false,
             sharpness: None,
+            frame_sharpness: 0.0,
+            prior: PriorScaling::default(),
+            home_weight: HomeWeight::default(),
+            kernel: KernelMode::default(),
+            sharpen: 0.0,
             local: None,
             strip_rows: 48,
             region: None,
@@ -223,6 +297,16 @@ pub struct FrameMergeStats {
     /// Exposure factor applied to the frame (1 outside bracket merges).
     #[serde(default)]
     pub gain: f32,
+    /// Whole-frame sharpness weight (1 when off).
+    #[serde(default = "unit_weight")]
+    pub frame_sharpness_weight: f32,
+    /// Weight of a frame at the reference position (1 for other frames).
+    #[serde(default = "unit_weight")]
+    pub home_weight: f32,
+}
+
+fn unit_weight() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -526,6 +610,153 @@ fn sharpness_weights(
     }
 }
 
+/// Lowest whole-frame sharpness weight: a soft frame keeps some weight so
+/// that its shift position does not vanish from the plan.
+const FRAME_SHARPNESS_FLOOR: f32 = 0.1;
+/// Reference confidence from which a block counts as detailed.
+const DETAIL_CONFIDENCE: f32 = 0.5;
+/// Reference block rows handled at once by [`frame_sharpness_weights`].
+const SHARPNESS_BAND: usize = 64;
+
+/// Whole-frame sharpness weights
+/// `clamp((E_frame / E_reference) ^ power, FRAME_SHARPNESS_FLOOR, 1)`. The
+/// energies are summed over the unclipped reference blocks with high
+/// confidence that the frame covers, each frame measured in its own
+/// coordinates at the position its transform gives. A frame that covers no
+/// such block keeps weight 1.
+fn frame_sharpness_weights(
+    frames: &[&dyn FrameSource],
+    alignment: &Alignment,
+    used: &[(usize, Affine)],
+    grid: &BlockGrid,
+    block_scale: &(impl Fn(&Affine) -> Affine + Sync),
+    gains: &[f32],
+    power: f32,
+) -> io::Result<Vec<f32>> {
+    let reference = frames[alignment.reference];
+    let wb = reference.calibration().wb;
+    let radius = SharpnessParams::default().radius;
+    let margin = radius + 1;
+    let others: Vec<(usize, Affine)> = used
+        .iter()
+        .filter(|&&(k, _)| k != alignment.reference)
+        .map(|(k, t)| (*k, block_scale(t)))
+        .collect();
+    let mut weights = vec![1f32; frames.len()];
+    if others.is_empty() {
+        return Ok(weights);
+    }
+    // Per frame: energy of the frame and of the reference.
+    let mut sums = vec![(0f64, 0f64); others.len()];
+    let per_thread = others.len().div_ceil(threads());
+    let mut raw = Vec::new();
+    for b0 in (0..grid.height).step_by(SHARPNESS_BAND) {
+        let b1 = (b0 + SHARPNESS_BAND).min(grid.height);
+        let read = |frame: &dyn FrameSource, lo: usize, hi: usize, raw: &mut Vec<u16>| {
+            let mut data = Vec::new();
+            read_block_band(frame, grid, lo, hi - lo, raw, &mut data)?;
+            Ok::<_, io::Error>(BlockBand {
+                jlo: lo,
+                rows: hi - lo,
+                width: grid.width,
+                data,
+            })
+        };
+        let lo = b0.saturating_sub(margin);
+        let band = read(reference, lo, (b1 + margin).min(grid.height), &mut raw)?;
+        let re = ReferenceSharpness::new(&band, wb, alignment.noise.as_ref(), radius);
+        let detailed: Vec<(usize, usize, f32)> = (b0..b1)
+            .flat_map(|j| (0..grid.width).map(move |i| (i, j)))
+            .filter_map(|(i, j)| {
+                let n = (j - lo) * grid.width + i;
+                let confidence = re.confidence.as_ref().map_or(1.0, |c| c[n]);
+                (confidence >= DETAIL_CONFIDENCE && band.data[n][0] >= 0.0).then_some((
+                    i,
+                    j,
+                    re.energy.data[n],
+                ))
+            })
+            .collect();
+        if detailed.is_empty() {
+            continue;
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = others
+                .chunks(per_thread)
+                .zip(sums.chunks_mut(per_thread))
+                .map(|(share, sums)| {
+                    let (detailed, read) = (&detailed, &read);
+                    scope.spawn(move || -> io::Result<()> {
+                        let mut raw = Vec::new();
+                        for (&(k, t), sum) in share.iter().zip(sums) {
+                            // Frame block rows the reference rows map to.
+                            let (mut vmin, mut vmax) = (f64::MAX, f64::MIN);
+                            for i in [0, grid.width - 1] {
+                                for j in [b0, b1 - 1] {
+                                    let v = t.apply(i as f64, j as f64).1;
+                                    vmin = vmin.min(v);
+                                    vmax = vmax.max(v);
+                                }
+                            }
+                            let clamp = |v: f64| (v.max(0.0) as usize).min(grid.height);
+                            let flo = clamp(vmin.floor() - margin as f64);
+                            let fhi = clamp(vmax.floor() + 2.0 + margin as f64);
+                            if fhi < flo + 2 {
+                                continue;
+                            }
+                            let band = read(frames[k], flo, fhi, &mut raw)?;
+                            let energy = local_energy(&band, wb, radius);
+                            let g2 = (gains[k] * gains[k]) as f64;
+                            for &(i, j, er) in detailed {
+                                let (u, v) = t.apply(i as f64, j as f64);
+                                if band.bilinear(u, v).is_some_and(|p| p[0] >= 0.0) {
+                                    sum.0 += energy.bilinear(u, v) as f64 * g2;
+                                    sum.1 += er as f64;
+                                }
+                            }
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            handles.into_iter().try_for_each(|h| h.join().unwrap())
+        })?;
+    }
+    for (&(k, _), &(frame, reference)) in others.iter().zip(&sums) {
+        if reference > 0.0 {
+            weights[k] = ((frame / reference) as f32)
+                .powf(power)
+                .clamp(FRAME_SHARPNESS_FLOOR, 1.0);
+        }
+    }
+    Ok(weights)
+}
+
+/// Weights of the frames at the reference position; 1 for all others.
+fn home_weights(alignment: &Alignment, used: &[(usize, Affine)], weight: HomeWeight) -> Vec<f32> {
+    let (cx, cy) = (
+        (alignment.width as f64 - 1.0) / 2.0,
+        (alignment.height as f64 - 1.0) / 2.0,
+    );
+    let home: Vec<usize> = used
+        .iter()
+        .filter(|(_, t)| {
+            let (u, v) = t.apply(cx, cy);
+            (u - cx).abs() < HOME_SHIFT && (v - cy).abs() < HOME_SHIFT
+        })
+        .map(|&(k, _)| k)
+        .collect();
+    let value = match weight {
+        HomeWeight::Weight(w) => w,
+        HomeWeight::Auto => 1.0 / home.len().max(1) as f32,
+    };
+    let mut weights = vec![1f32; alignment.frames.len()];
+    for k in home {
+        weights[k] = value;
+    }
+    weights
+}
+
 /// Robustness weights of one frame for the reference block band.
 fn robustness(
     reference: &BlockBand<[f32; 3]>,
@@ -726,6 +957,142 @@ fn strip_kernels(
     kernels
 }
 
+/// [`strip_kernels`] for the dense kernel: the same everywhere.
+fn dense_kernels(params: &ResolutionParams, pixels: usize) -> Vec<[f32; 3]> {
+    let iso = (0.5 / dense_sigma(params).powi(2)) as f32;
+    vec![[iso, 0.0, iso]; pixels]
+}
+
+/// Width of the dense kernel in sites: half an output pixel.
+fn dense_sigma(params: &ResolutionParams) -> f64 {
+    0.5 / params.scale
+}
+
+/// Summed dense-kernel weight of one color at which an output pixel starts to
+/// use the dense kernel, and at which it uses nothing else. One sample per
+/// output pixel area sums to 2 pi / 4 = 1.57 on average whatever the scale,
+/// and to 1.5 at every pixel when each place of the output grid holds exactly
+/// one. A place without a sample leaves pixels near 0.8 or lower, one frame
+/// at scale 2 at most 0.4.
+const DENSE_WEIGHT: (f32, f32) = (0.5, 1.0);
+/// The same for the coverage: the mean over one CFA period of how far the
+/// pixels pass [`DENSE_WEIGHT`]. The 20-position X-Trans plan reaches 1.00
+/// in every color (0.97 at the worst place with position errors of 0.1
+/// sites RMS); the 16 positions of the 31-frame plan reach 1.00 in green but
+/// 0.92 to 0.94 in red and blue, which keep the adaptive kernel.
+const DENSE_COVERAGE: (f32, f32) = (0.95, 0.98);
+
+fn ramp(v: f32, (lo, hi): (f32, f32)) -> f32 {
+    ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
+}
+
+/// Output rows and columns the coverage average reaches to each side: one
+/// 6-site CFA period in all, the outermost pixels counting in part.
+fn coverage_reach(scale: f64) -> usize {
+    (3.0 * scale + 0.5).ceil() as usize - 1
+}
+
+/// Share of the dense kernel per output pixel, `[red and blue, green]`, from
+/// the dense accumulator (6 values per pixel, the weights in the last 3). A
+/// share is the pixel's own ramp times that of the coverage around it, so it
+/// changes gradually and a regular pattern of gaps cannot print itself into
+/// the picture. Red and blue share one value, so that they keep one kernel.
+/// Rows closer than [`coverage_reach`] to a cut of the strip are not exact.
+fn dense_shares(acc: &[f32], width: usize, scale: f64) -> Vec<[f32; 2]> {
+    let rows = acc.len() / 6 / width;
+    let own: Vec<[f32; 2]> = acc
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|a| [a[3].min(a[5]), a[4]].map(|w| ramp(w, DENSE_WEIGHT)))
+        .collect();
+    let reach = coverage_reach(scale) as i64;
+    let tap = |d: i64| ((3.0 * scale + 0.5) - d.abs() as f64).min(1.0) as f32;
+    // Mean along one axis over the pixels that exist.
+    let mean = |n: usize, at: usize, get: &dyn Fn(usize) -> [f32; 2]| {
+        let (mut sum, mut total) = ([0f32; 2], 0f32);
+        for d in -reach..=reach {
+            let k = at as i64 + d;
+            if k < 0 || k >= n as i64 {
+                continue;
+            }
+            let (v, t) = (get(k as usize), tap(d));
+            sum = [sum[0] + t * v[0], sum[1] + t * v[1]];
+            total += t;
+        }
+        sum.map(|s| s / total)
+    };
+    let across: Vec<[f32; 2]> = (0..rows * width)
+        .map(|n| mean(width, n % width, &|i| own[n / width * width + i]))
+        .collect();
+    (0..rows * width)
+        .map(|n| {
+            let c = mean(rows, n / width, &|j| across[j * width + n % width]);
+            [0, 1].map(|k| own[n][k] * ramp(c[k], DENSE_COVERAGE))
+        })
+        .collect()
+}
+
+/// `adaptive` and `dense` mixed by the share of the dense kernel.
+#[inline(always)]
+fn mix(adaptive: f32, dense: f32, share: f32) -> f32 {
+    if share > 0.0 {
+        adaptive + (dense - adaptive) * share
+    } else {
+        adaptive
+    }
+}
+
+/// Outer tap `w` of the sharpening blur `[w, 1 - 2 w, w]`, in output pixels:
+/// the 3-tap blur with the variance of the merge kernel at its narrowest
+/// (0.19 sites across an edge, or the dense width). It follows the
+/// parameters, not the kernel a pixel got, so one frame alone is sharpened
+/// exactly like the merge. Limited to 1/4, beyond which the blur would
+/// invert the finest pattern.
+fn sharpen_tap(params: &ResolutionParams) -> f32 {
+    let sigma = match params.kernel {
+        KernelMode::Dense => dense_sigma(params),
+        KernelMode::Adaptive => {
+            params.sigma * params.shape.as_ref().map_or(1.0, |s| 1.0 - s.shrink)
+        }
+    };
+    ((sigma * params.scale).powi(2) / 2.0).min(0.25) as f32
+}
+
+/// `v + amount (v - blur(v))`, not below 0, for `rows` rows of `rgb` from row
+/// `first`; `rgb` holds one row more on each side except at the picture's
+/// border, where the last row or column is repeated.
+fn sharpen_rows(
+    rgb: &[f32],
+    width: usize,
+    first: usize,
+    rows: usize,
+    amount: f32,
+    w: f32,
+) -> Vec<f32> {
+    let height = rgb.len() / 3 / width;
+    let blur = |a: f32, b: f32, c: f32| b + w * ((a - b) + (c - b));
+    let mut across = Vec::with_capacity(rgb.len());
+    for row in rgb.chunks_exact(3 * width) {
+        for i in 0..width {
+            let (l, r) = (i.saturating_sub(1), (i + 1).min(width - 1));
+            for c in 0..3 {
+                across.push(blur(row[3 * l + c], row[3 * i + c], row[3 * r + c]));
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(rows * width * 3);
+    for j in first..first + rows {
+        let (up, down) = (j.saturating_sub(1), (j + 1).min(height - 1));
+        for k in 0..3 * width {
+            let at = |j: usize| across[j * 3 * width + k];
+            let v = rgb[j * 3 * width + k];
+            out.push((v + amount * (v - blur(at(up), at(j), at(down)))).max(0.0));
+        }
+    }
+    out
+}
+
 fn threads() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
@@ -741,6 +1108,8 @@ struct PreparedFrame<'a> {
     /// scaled samples, relative to the reference (bracket merges only).
     gain: f32,
     noise_weight: Option<([f32; 3], [f32; 3])>,
+    /// Weight of the whole frame (sharpness and reference position).
+    frame_weight: f32,
     field: Option<&'a ShiftField>,
     fy0: usize,
     fy1: usize,
@@ -808,7 +1177,7 @@ impl Splatter<'_> {
     }
 }
 
-/// Calls `f(color, reference position, linear value, robustness weight)` for
+/// Calls `f(color, reference position, linear value, sample weight)` for
 /// every unclipped sample of `frame` that maps inside `[x_lo, x_hi] x [y_lo,
 /// y_hi]` of the reference and has a usable weight.
 fn for_each_sample(
@@ -869,7 +1238,8 @@ fn for_each_sample(
             if wr < 1e-3 {
                 continue;
             }
-            f(c, (px, py), v, wr);
+            // After the cut, so that a low frame weight drops no sample.
+            f(c, (px, py), v, wr * pf.frame_weight);
         }
     }
 }
@@ -889,6 +1259,7 @@ fn plane_bilinear(plane: &[f32], width: usize, rows: usize, x: f64, y: f64) -> f
 }
 
 type PrepareResult<'a> = io::Result<(
+    Vec<f32>,
     Vec<f32>,
     Vec<(usize, f32, f32)>,
     usize,
@@ -922,6 +1293,15 @@ pub fn merge_resolution(
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "region lies outside the frame",
+        ));
+    }
+    if !(0.0..=MAX_SHARPEN).contains(&params.sharpen) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "sharpen: expected 0 to {MAX_SHARPEN}, got {}",
+                params.sharpen
+            ),
         ));
     }
     let out = OutputGrid::new(region, params.scale);
@@ -986,9 +1366,40 @@ pub fn merge_resolution(
     let sharp_margin = params.sharpness.as_ref().map_or(0, |p| p.radius as i64);
     let nthreads = threads().min(used.len()).max(1);
     let wb = reference.calibration().wb;
-    // The prior scales with the frame count so that a burst of identical
-    // frames merges to exactly the single-frame result.
-    let eps = params.prior_weight * used.len() as f32;
+    let sharpness_weight = if params.frame_sharpness > 0.0 {
+        frame_sharpness_weights(
+            frames,
+            alignment,
+            &used,
+            &grid,
+            &block_scale,
+            &gains,
+            params.frame_sharpness,
+        )?
+    } else {
+        vec![1.0; frames.len()]
+    };
+    let home_weight = home_weights(alignment, &used, params.home_weight);
+    let frame_weights: Vec<f32> = sharpness_weight
+        .iter()
+        .zip(&home_weight)
+        .map(|(a, b)| a * b)
+        .collect();
+    let prior_scaling = match params.kernel {
+        KernelMode::Adaptive => params.prior,
+        KernelMode::Dense => PriorScaling::Fixed,
+    };
+    // One frame never fills the output grid.
+    let dense = params.kernel == KernelMode::Dense && used.len() > 1;
+    let eps = match prior_scaling {
+        // The prior scales with the frame count (the sum of the frame
+        // weights) so that a burst of identical frames merges to exactly the
+        // single-frame result.
+        PriorScaling::Scaled => {
+            params.prior_weight * used.iter().map(|&(k, _)| frame_weights[k]).sum::<f32>()
+        }
+        PriorScaling::Fixed => params.prior_weight,
+    };
     // Green-guided red and blue look up the merged green within a kernel
     // radius (plus a bilinear step) of the strip, so green is merged over
     // that many extra output rows on each side.
@@ -997,11 +1408,15 @@ pub fn merge_resolution(
     } else {
         0
     };
+    // The dense kernel's coverage average reaches further still, around the
+    // rows of green that red and blue look up.
+    let margin = green_margin + if dense { coverage_reach(s) } else { 0 };
+    let sharpen_margin = usize::from(params.sharpen > 0.0);
     let mut stats: Vec<(f32, f32, usize)> = vec![(0.0, 0.0, 0); frames.len()];
     let mut peak = 0usize;
     let mut strips = 0usize;
     let mut raw = Vec::new();
-    let mut j0 = 0usize;
+    let mut strip_j0 = 0usize;
     let x_lo = region.x as f64 - radius;
     let x_hi = (region.x + region.width - 1) as f64 + radius;
     let site_rows = |ja: usize, jb: usize| {
@@ -1009,11 +1424,14 @@ pub fn merge_resolution(
         let (_, hi) = out.to_site(0.0, (jb - 1) as f64);
         (lo - radius, hi + radius)
     };
-    while j0 < out.height {
-        let rows = params.strip_rows.min(out.height - j0);
-        // Output rows of the first pass: the strip, widened for green.
-        let ej0 = j0.saturating_sub(green_margin);
-        let ej1 = (j0 + rows + green_margin).min(out.height);
+    while strip_j0 < out.height {
+        let strip_rows = params.strip_rows.min(out.height - strip_j0);
+        // Output rows to merge: the strip, widened for sharpening.
+        let j0 = strip_j0.saturating_sub(sharpen_margin);
+        let rows = (strip_j0 + strip_rows + sharpen_margin).min(out.height) - j0;
+        // Output rows of the first pass, widened for green and coverage.
+        let ej0 = j0.saturating_sub(margin);
+        let ej1 = (j0 + rows + margin).min(out.height);
         let erows = ej1 - ej0;
         let (y_lo, y_hi) = site_rows(j0, j0 + rows);
         let (ey_lo, ey_hi) = site_rows(ej0, ej1);
@@ -1061,6 +1479,17 @@ pub fn merge_resolution(
             scale: s,
             radius,
         };
+        let dense_kernels = if dense {
+            dense_kernels(params, erows * out.width)
+        } else {
+            Vec::new()
+        };
+        let dense_splatter = dense.then(|| Splatter {
+            kernels: &dense_kernels,
+            // Where the lookup table ends.
+            radius: radius.min((2.0 * LUT_RANGE).sqrt() * dense_sigma(params)),
+            ..splatter
+        });
         let prior = |i: usize, j: usize| -> [f32; 3] {
             let (x, y) = out.to_site(i as f64, j as f64);
             let (bu, bv) = grid.to_block(x, y);
@@ -1101,7 +1530,9 @@ pub fn merge_resolution(
         } else {
             (6, rows * out.width)
         };
-        let acc1_bytes = len1 * stride1 * 4;
+        // The dense kernel's own sums: 3 colors, then their weights.
+        let dense_len = if dense { erows * out.width * 6 } else { 0 };
+        let acc1_bytes = (len1 * stride1 + dense_len) * 4;
 
         // Each worker merges a share of the frames into its own accumulator.
         let shares: Vec<Vec<(usize, Affine)>> = (0..nthreads)
@@ -1111,16 +1542,28 @@ pub fn merge_resolution(
             let handles: Vec<_> = shares
                 .iter()
                 .map(|share| {
-                    let (ref_band, grid, splatter, fields, gains, ref_energy) = (
+                    let (
+                        ref_band,
+                        grid,
+                        splatter,
+                        dense_splatter,
+                        fields,
+                        gains,
+                        frame_weights,
+                        ref_energy,
+                    ) = (
                         &ref_band,
                         &grid,
                         &splatter,
+                        dense_splatter.as_ref(),
                         &fields,
                         &gains,
+                        &frame_weights,
                         ref_energy.as_ref(),
                     );
                     scope.spawn(move || -> PrepareResult {
                         let mut acc = vec![0f32; len1 * stride1];
+                        let mut dense_acc = vec![0f32; dense_len];
                         let mut frame_stats = Vec::new();
                         let mut worker_peak = 0usize;
                         let mut prepared = Vec::new();
@@ -1225,6 +1668,7 @@ pub fn merge_resolution(
                                 } else {
                                     noise_weight
                                 },
+                                frame_weight: frame_weights[k],
                                 fy0,
                                 fy1,
                                 raw,
@@ -1237,9 +1681,12 @@ pub fn merge_resolution(
                                     grid,
                                     (x_lo, x_hi, ey_lo, ey_hi),
                                     |c, (px, py), v, wr| {
+                                        let q = out.to_output(px, py);
                                         if c == 1 {
-                                            let q = out.to_output(px, py);
                                             splatter.splat(&mut acc, 2, 1, 0, ej0, erows, q, v, wr);
+                                        }
+                                        if let Some(d) = dense_splatter {
+                                            d.splat(&mut dense_acc, 6, 3, c, ej0, erows, q, v, wr);
                                         }
                                     },
                                 );
@@ -1248,10 +1695,14 @@ pub fn merge_resolution(
                                     frame,
                                     &pf,
                                     grid,
-                                    (x_lo, x_hi, y_lo, y_hi),
+                                    // The strip's own rows without `dense`.
+                                    (x_lo, x_hi, ey_lo, ey_hi),
                                     |c, (px, py), v, wr| {
                                         let q = out.to_output(px, py);
                                         splatter.splat(&mut acc, 6, 3, c, j0, rows, q, v, wr);
+                                        if let Some(d) = dense_splatter {
+                                            d.splat(&mut dense_acc, 6, 3, c, ej0, erows, q, v, wr);
+                                        }
                                     },
                                 );
                             }
@@ -1264,18 +1715,22 @@ pub fn merge_resolution(
                             })
                             .sum();
                         worker_peak = worker_peak.max(held + fb_raw.len() * 2);
-                        Ok((acc, frame_stats, worker_peak, prepared))
+                        Ok((acc, dense_acc, frame_stats, worker_peak, prepared))
                     })
                 })
                 .collect();
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         let mut total = vec![0f32; len1 * stride1];
+        let mut dense_total = vec![0f32; dense_len];
         let mut worker_bytes = 0usize;
         let mut prepared_shares = Vec::with_capacity(nthreads);
         for r in results {
-            let (acc, fs, wp, prepared) = r?;
+            let (acc, dense_acc, fs, wp, prepared) = r?;
             for (t, a) in total.iter_mut().zip(&acc) {
+                *t += a;
+            }
+            for (t, a) in dense_total.iter_mut().zip(&dense_acc) {
                 *t += a;
             }
             for (k, mean, rej) in fs {
@@ -1286,6 +1741,11 @@ pub fn merge_resolution(
             worker_bytes += wp + acc1_bytes;
             prepared_shares.push(prepared);
         }
+        let dense_share = if dense {
+            dense_shares(&dense_total, out.width, s)
+        } else {
+            Vec::new()
+        };
         let mut rgb = vec![0f32; rows * out.width * 3];
         let mut extra_bytes = 0usize;
         if !guided {
@@ -1296,8 +1756,14 @@ pub fn merge_resolution(
                     let e = prior_weight(i, j0 + jr);
                     let a = (jr * out.width + i) * 6;
                     for c in 0..3 {
-                        rgb[(jr * out.width + i) * 3 + c] =
-                            (total[a + c] + e * p[c]) / (total[a + 3 + c] + e) * output_scale;
+                        let mut v = (total[a + c] + e * p[c]) / (total[a + 3 + c] + e);
+                        if dense {
+                            let n = (j0 - ej0 + jr) * out.width + i;
+                            let d = (dense_total[6 * n + c] + e * p[c])
+                                / (dense_total[6 * n + 3 + c] + e);
+                            v = mix(v, d, dense_share[n][usize::from(c == 1)]);
+                        }
+                        rgb[(jr * out.width + i) * 3 + c] = v * output_scale;
                     }
                 }
             }
@@ -1307,20 +1773,30 @@ pub fn merge_resolution(
                 .map(|n| {
                     let (i, j) = (n % out.width, ej0 + n / out.width);
                     let (p, e) = (prior(i, j), prior_weight(i, j));
-                    (total[2 * n] + e * p[1]) / (total[2 * n + 1] + e)
+                    let g = (total[2 * n] + e * p[1]) / (total[2 * n + 1] + e);
+                    if !dense {
+                        return g;
+                    }
+                    let d = (dense_total[6 * n + 1] + e * p[1]) / (dense_total[6 * n + 4] + e);
+                    mix(g, d, dense_share[n][1])
                 })
                 .collect();
             drop(total);
+            drop(dense_total);
             // Second pass: white-balanced red and blue differences to the
             // merged green at each red and blue sample.
             let len2 = rows * out.width;
+            // The adaptive kernel's differences and weights, then the dense
+            // kernel's.
+            let stride2 = if dense { 8 } else { 4 };
             let results: Vec<io::Result<Vec<f32>>> = std::thread::scope(|scope| {
                 let handles: Vec<_> = prepared_shares
                     .iter()
                     .map(|prepared| {
-                        let (grid, splatter, green) = (&grid, &splatter, &green);
+                        let (grid, splatter, dense_splatter, green) =
+                            (&grid, &splatter, dense_splatter.as_ref(), &green);
                         scope.spawn(move || -> io::Result<Vec<f32>> {
-                            let mut acc = vec![0f32; len2 * 4];
+                            let mut acc = vec![0f32; len2 * stride2];
                             for pf in prepared {
                                 for_each_sample(
                                     frames[pf.k],
@@ -1340,17 +1816,31 @@ pub fn merge_resolution(
                                             qy - ej0 as f64,
                                         );
                                         let d = v * wb[c] - g * wb[1];
+                                        let q = (qx, qy);
                                         splatter.splat(
                                             &mut acc,
-                                            4,
+                                            stride2,
                                             2,
                                             c / 2,
                                             j0,
                                             rows,
-                                            (qx, qy),
+                                            q,
                                             d,
                                             wr,
                                         );
+                                        if let Some(ds) = dense_splatter {
+                                            ds.splat(
+                                                &mut acc,
+                                                stride2,
+                                                2,
+                                                4 + c / 2,
+                                                j0,
+                                                rows,
+                                                q,
+                                                d,
+                                                wr,
+                                            );
+                                        }
                                     },
                                 );
                             }
@@ -1360,7 +1850,7 @@ pub fn merge_resolution(
                     .collect();
                 handles.into_iter().map(|h| h.join().unwrap()).collect()
             });
-            let mut diff = vec![0f32; len2 * 4];
+            let mut diff = vec![0f32; len2 * stride2];
             for r in results {
                 for (t, a) in diff.iter_mut().zip(&r?) {
                     *t += a;
@@ -1370,13 +1860,18 @@ pub fn merge_resolution(
                 for i in 0..out.width {
                     let p = prior(i, j0 + jr);
                     let e = prior_weight(i, j0 + jr);
-                    let g = green[(j0 - ej0 + jr) * out.width + i];
-                    let a = (jr * out.width + i) * 4;
+                    let n = (j0 - ej0 + jr) * out.width + i;
+                    let g = green[n];
+                    let a = (jr * out.width + i) * stride2;
                     let o = (jr * out.width + i) * 3;
                     rgb[o + 1] = g * output_scale;
                     for (slot, c) in [(0, 0), (1, 2)] {
-                        let d = (diff[a + slot] + e * (p[c] * wb[c] - p[1] * wb[1]))
-                            / (diff[a + 2 + slot] + e);
+                        let pd = e * (p[c] * wb[c] - p[1] * wb[1]);
+                        let mut d = (diff[a + slot] + pd) / (diff[a + 2 + slot] + e);
+                        if dense {
+                            let narrow = (diff[a + 4 + slot] + pd) / (diff[a + 6 + slot] + e);
+                            d = mix(d, narrow, dense_share[n][0]);
+                        }
                         rgb[o + c] = (g * wb[1] + d) / wb[c].max(1e-6) * output_scale;
                     }
                 }
@@ -1386,16 +1881,27 @@ pub fn merge_resolution(
         drop(prepared_shares);
         peak = peak.max(
             worker_bytes
-                + len1 * stride1 * 4
+                + (len1 * stride1 + dense_len) * 4
                 + extra_bytes
                 + rgb.len() * 4
-                + kernels.len() * 12
+                + (kernels.len() + dense_kernels.len()) * 12
+                + dense_share.len() * 8
                 + ref_band.data.len() * 28
                 + raw.len() * 2,
         );
-        sink.write_strip(j0, rows, &rgb)?;
+        if params.sharpen > 0.0 {
+            rgb = sharpen_rows(
+                &rgb,
+                out.width,
+                strip_j0 - j0,
+                strip_rows,
+                params.sharpen,
+                sharpen_tap(params),
+            );
+        }
+        sink.write_strip(strip_j0, strip_rows, &rgb)?;
         strips += 1;
-        j0 += rows;
+        strip_j0 += strip_rows;
     }
     Ok(MergeReport {
         width: out.width,
@@ -1420,6 +1926,8 @@ pub fn merge_resolution(
                     1.0
                 },
                 gain: gains[k],
+                frame_sharpness_weight: sharpness_weight[k],
+                home_weight: home_weight[k],
             })
             .collect(),
         strips,
@@ -1430,4 +1938,634 @@ pub fn merge_resolution(
         output_scale,
         seconds: started.elapsed().as_secs_f64(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::align::{FrameAlignment, MatchStats};
+    use crate::measure::{luma, slanted_edge};
+    use crate::source::Calibration;
+    use crate::source::MemoryFrame;
+    use crate::synthetic::{BLACK, CHANNEL_GAIN, NoiseSpec, Scene, WB, WHITE, render};
+    use crate::xtrans::XTrans;
+
+    const W: usize = 240;
+    const H: usize = 150;
+    const NOISE: NoiseSpec = NoiseSpec {
+        shot: 2e-5,
+        read: 0.001,
+    };
+    /// The slanted edge of `Scene::chart(4 * W, H)`, which fills the frame.
+    const EDGE: Region = Region {
+        x: 60,
+        y: 15,
+        width: 120,
+        height: 120,
+    };
+    /// Half-site steps of a 20-position X-Trans shift plan, home first.
+    const XTRANS20: [(i32, i32); 20] = [
+        (0, 0),
+        (-2, 0),
+        (0, 2),
+        (2, 0),
+        (0, -2),
+        (-1, 0),
+        (-3, 0),
+        (-1, 2),
+        (1, 0),
+        (-1, -2),
+        (0, 1),
+        (-2, 1),
+        (0, 3),
+        (2, 1),
+        (0, -1),
+        (-1, 1),
+        (-3, 1),
+        (-1, 3),
+        (1, 1),
+        (-1, -1),
+    ];
+
+    fn xtrans20() -> Vec<Affine> {
+        XTRANS20
+            .iter()
+            .map(|&(x, y)| Affine::translation(x as f64 / 2.0, y as f64 / 2.0))
+            .collect()
+    }
+
+    /// Renders the slanted edge at `transforms`; the frames in `blurred` are
+    /// the mean of four renders moved by 0.4 sites on both axes, a blur of
+    /// 0.4 sites standard deviation per axis.
+    fn burst(
+        transforms: &[Affine],
+        blurred: &[usize],
+        noise: Option<NoiseSpec>,
+    ) -> Vec<MemoryFrame> {
+        let scene = Scene::chart(4 * W, H);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = transforms
+                .iter()
+                .enumerate()
+                .map(|(k, t)| {
+                    let scene = &scene;
+                    s.spawn(move || {
+                        if !blurred.contains(&k) {
+                            return render(scene, W, H, t, k, noise, 7);
+                        }
+                        let mut moved: Vec<MemoryFrame> =
+                            [(-0.4, -0.4), (0.4, -0.4), (-0.4, 0.4), (0.4, 0.4)]
+                                .iter()
+                                .map(|&(x, y)| {
+                                    let t = Affine::translation(x, y).compose(t);
+                                    render(scene, W, H, &t, k, noise, 7)
+                                })
+                                .collect();
+                        let data = (0..W * H)
+                            .map(|n| {
+                                (moved.iter().map(|m| m.data[n] as u32).sum::<u32>() / 4) as u16
+                            })
+                            .collect();
+                        MemoryFrame {
+                            data,
+                            ..moved.remove(0)
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        })
+    }
+
+    /// The exact alignment of a rendered burst, reference frame 0.
+    fn exact(transforms: &[Affine]) -> Alignment {
+        Alignment {
+            reference: 0,
+            width: W,
+            height: H,
+            frames: transforms
+                .iter()
+                .enumerate()
+                .map(|(k, t)| FrameAlignment {
+                    label: format!("synthetic-{k:02}"),
+                    to_frame: Some(*t),
+                    block_fit: None,
+                    block_refined: None,
+                    matches: MatchStats::default(),
+                    inliers: 0,
+                    fit_rms: 0.0,
+                    refine: None,
+                    fine: None,
+                    rejected: None,
+                    gain: 1.0,
+                })
+                .collect(),
+            // Block means of 2 red, 5 green and 2 blue sites.
+            noise: Some(NoiseModel {
+                a: [2.0, 5.0, 2.0].map(|n| NOISE.shot / n),
+                b: [2.0, 5.0, 2.0].map(|n| NOISE.read * NOISE.read / n),
+            }),
+            peak_bytes: 0,
+        }
+    }
+
+    fn merge(
+        frames: &[MemoryFrame],
+        alignment: &Alignment,
+        params: &ResolutionParams,
+        region: Region,
+    ) -> (Vec<f32>, MergeReport) {
+        let refs: Vec<&dyn FrameSource> = frames.iter().map(|f| f as &dyn FrameSource).collect();
+        let p = ResolutionParams {
+            region: Some(region),
+            ..params.clone()
+        };
+        let grid = OutputGrid::new(region, p.scale);
+        let mut sink = ImageSink::new(grid.width, grid.height);
+        let report = merge_resolution(&refs, alignment, &p, &mut sink).unwrap();
+        (sink.rgb, report)
+    }
+
+    fn mtf50(rgb: &[f32], scale: f64) -> f64 {
+        let grid = OutputGrid::new(EDGE, scale);
+        slanted_edge(&luma(rgb, WB), grid.width, grid.height)
+            .unwrap()
+            .mtf50
+            * scale
+    }
+
+    fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max)
+    }
+
+    fn bits(v: &[f32]) -> Vec<u32> {
+        v.iter().map(|v| v.to_bits()).collect()
+    }
+
+    fn fixed() -> ResolutionParams {
+        ResolutionParams {
+            prior: PriorScaling::Fixed,
+            ..ResolutionParams::default()
+        }
+    }
+
+    #[test]
+    fn default_options_change_nothing() {
+        let d = ResolutionParams::default();
+        // Parameters written before the options existed read back as off.
+        let mut json = serde_json::to_value(&d).unwrap();
+        for name in [
+            "frame_sharpness",
+            "prior",
+            "home_weight",
+            "kernel",
+            "sharpen",
+        ] {
+            assert!(json.as_object_mut().unwrap().remove(name).is_some());
+        }
+        let old: ResolutionParams = serde_json::from_value(json).unwrap();
+        assert_eq!(old.frame_sharpness, 0.0);
+        assert_eq!(old.prior, PriorScaling::Scaled);
+        assert_eq!(old.home_weight, HomeWeight::Weight(1.0));
+        assert_eq!((old.kernel, old.sharpen), (KernelMode::Adaptive, 0.0));
+
+        // The frame weights are exactly 1 and the prior is exactly the old
+        // `prior_weight * frame count`: spelled out by hand, the same bytes.
+        let t = &xtrans20()[..7];
+        let (frames, a) = (burst(t, &[2], Some(NOISE)), exact(t));
+        for color in [ColorMerge::GreenGuided, ColorMerge::Independent] {
+            let d = ResolutionParams { color, ..d.clone() };
+            let by_hand = ResolutionParams {
+                prior: PriorScaling::Fixed,
+                prior_weight: d.prior_weight * t.len() as f32,
+                ..d.clone()
+            };
+            let (default, report) = merge(&frames, &a, &d, EDGE);
+            assert_eq!(bits(&default), bits(&merge(&frames, &a, &by_hand, EDGE).0));
+            for f in &report.frames {
+                assert_eq!((f.frame_sharpness_weight, f.home_weight), (1.0, 1.0));
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_prior_is_sharper_and_leaves_no_hole() {
+        let mut t = xtrans20();
+        let frames = burst(&t, &[], Some(NOISE));
+        let a = exact(&t);
+        let d = ResolutionParams::default();
+        let scaled = mtf50(&merge(&frames, &a, &d, EDGE).0, d.scale);
+        let sharp = mtf50(&merge(&frames, &a, &fixed(), EDGE).0, d.scale);
+        println!("20 frames: MTF50 prior scaled {scaled:.4}, fixed {sharp:.4}");
+        assert!(sharp > 1.01 * scaled, "fixed {sharp} vs scaled {scaled}");
+
+        // Only the reference covers the left part of the picture.
+        for t in &mut t[1..] {
+            *t = Affine::translation(-120.0, 0.0).compose(t);
+        }
+        let (frames, a) = (burst(&t, &[], Some(NOISE)), exact(&t));
+        let mut alone = a.clone();
+        for f in &mut alone.frames[1..] {
+            f.to_frame = None;
+        }
+        let left = Region {
+            x: 0,
+            width: 100,
+            ..EDGE
+        };
+        // The narrow kernel leaves output pixels without a red or blue sample.
+        for sigma in [d.sigma, 0.12] {
+            let p = ResolutionParams { sigma, ..fixed() };
+            let (rgb, _) = merge(&frames, &a, &p, left);
+            let (one, _) = merge(&frames, &alone, &p, left);
+            assert_eq!(bits(&rgb), bits(&one));
+            // This side of the edge is a flat 0.06.
+            let l = luma(&rgb, WB);
+            let (lo, hi) = l
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+            println!("one frame, sigma {sigma}: luma {lo:.4} to {hi:.4}");
+            assert!(l.iter().all(|v| v.is_finite()) && lo > 0.04 && hi < 0.08);
+        }
+    }
+
+    #[test]
+    fn frame_sharpness_discounts_soft_frames() {
+        let t = xtrans20();
+        let soft: Vec<usize> = (1..20).step_by(2).collect();
+        let (frames, a) = (burst(&t, &soft, Some(NOISE)), exact(&t));
+        let off = ResolutionParams::default();
+        let on = ResolutionParams {
+            frame_sharpness: 4.0,
+            ..off.clone()
+        };
+        let (plain, _) = merge(&frames, &a, &off, EDGE);
+        let (weighted, report) = merge(&frames, &a, &on, EDGE);
+        let w: Vec<f32> = report
+            .frames
+            .iter()
+            .map(|f| f.frame_sharpness_weight)
+            .collect();
+        let (p, s) = (mtf50(&plain, off.scale), mtf50(&weighted, off.scale));
+        println!("frame weights {w:.3?}; MTF50 unweighted {p:.4}, weighted {s:.4}");
+        assert_eq!(w[0], 1.0);
+        for (k, &w) in w.iter().enumerate() {
+            if soft.contains(&k) {
+                assert!((FRAME_SHARPNESS_FLOOR..0.8).contains(&w), "frame {k}: {w}");
+            } else {
+                assert!(w > 0.9, "frame {k}: {w}");
+            }
+        }
+        assert!(s > 1.01 * p, "weighted {s} vs unweighted {p}");
+
+        // The weight belongs to the frame, not to the merged region.
+        let small = Region {
+            x: 0,
+            y: 0,
+            width: 30,
+            height: 30,
+        };
+        let (_, other) = merge(&frames, &a, &on, small);
+        for (f, w) in other.frames.iter().zip(&w) {
+            assert_eq!(f.frame_sharpness_weight, *w);
+        }
+
+        // However soft the frame, it keeps the floor.
+        let steep = ResolutionParams {
+            frame_sharpness: 1000.0,
+            ..off
+        };
+        let (_, r) = merge(&frames, &a, &steep, small);
+        assert_eq!(r.frames[1].frame_sharpness_weight, FRAME_SHARPNESS_FLOOR);
+    }
+
+    #[test]
+    fn home_weight_auto_counts_repeats_once() {
+        // Home, then every position followed by a return home.
+        let mut t = vec![Affine::IDENTITY];
+        for p in &xtrans20()[1..8] {
+            t.extend([*p, Affine::IDENTITY]);
+        }
+        let (frames, a) = (burst(&t, &[], Some(NOISE)), exact(&t));
+        let mut once = a.clone();
+        for f in once.frames.iter_mut().skip(2).step_by(2) {
+            f.to_frame = None;
+        }
+        let d = ResolutionParams::default();
+        let auto = ResolutionParams {
+            home_weight: HomeWeight::Auto,
+            ..d.clone()
+        };
+        let (plain, _) = merge(&frames, &a, &d, EDGE);
+        let (balanced, report) = merge(&frames, &a, &auto, EDGE);
+        let (without, _) = merge(&frames, &once, &d, EDGE);
+        let rms = |a: &[f32], b: &[f32]| crate::measure::rmse(a, b);
+        let (near, far) = (rms(&balanced, &without), rms(&plain, &without));
+        println!("home weight against repeats left out: auto rms {near:.5}, 1 rms {far:.5}");
+        for (k, f) in report.frames.iter().enumerate() {
+            assert_eq!(f.home_weight, if k % 2 == 0 { 0.125 } else { 1.0 });
+        }
+        // One frame's noise at the bright side is sqrt(2e-5 * 0.5 + 1e-6).
+        assert!(near < 0.0033, "rms {near}");
+        assert!(far > 3.0 * near, "auto {near} vs 1 {far}");
+
+        // Without noise the repeats are identical and so is the merge.
+        let clean = burst(&t, &[], None);
+        let diff = max_diff(
+            &merge(&clean, &a, &auto, EDGE).0,
+            &merge(&clean, &once, &d, EDGE).0,
+        );
+        assert!(diff < 1e-5, "max difference {diff}");
+
+        let one = ResolutionParams {
+            home_weight: HomeWeight::Weight(1.0),
+            ..d
+        };
+        assert_eq!(bits(&plain), bits(&merge(&frames, &a, &one, EDGE).0));
+    }
+
+    /// Fine-grating frequency, cycles per site, and its false copy in one
+    /// frame.
+    const GRATING: (f64, f64) = (0.7, 0.3);
+
+    /// A gray field of 0.3 with a vertical grating of `contrast`, recorded
+    /// at `transforms`.
+    fn field(transforms: &[Affine], contrast: f64, noise: Option<NoiseSpec>) -> Vec<MemoryFrame> {
+        let cfa = XTrans::standard();
+        let frame = |(k, t): (usize, &Affine)| {
+            let to_ref = t.inverse().unwrap();
+            let mut state = 99 ^ (k as u64 + 1).wrapping_mul(0x2545f4914f6cdd1d);
+            // Xorshift; twelve uniform values make one nearly Gaussian.
+            let mut gaussian = || {
+                let sum: f64 = (0..12)
+                    .map(|_| {
+                        state ^= state << 13;
+                        state ^= state >> 7;
+                        state ^= state << 17;
+                        (state >> 11) as f64 / (1u64 << 53) as f64
+                    })
+                    .sum();
+                (sum - 6.0) as f32
+            };
+            let data = (0..W * H)
+                .map(|n| {
+                    let (x, y) = (n % W, n / W);
+                    let phase =
+                        std::f64::consts::TAU * GRATING.0 * to_ref.apply(x as f64, y as f64).0;
+                    let mut v = 0.3
+                        * (1.0 + contrast * phase.sin()) as f32
+                        * CHANNEL_GAIN[cfa.color(x, y) as usize];
+                    if let Some(n) = noise {
+                        v += (n.shot * v + n.read * n.read).sqrt() * gaussian();
+                    }
+                    (BLACK + v * (WHITE - BLACK)).round().clamp(0.0, WHITE) as u16
+                })
+                .collect();
+            MemoryFrame {
+                label: format!("field-{k:02}"),
+                width: W,
+                height: H,
+                cfa: XTrans::standard(),
+                calibration: Calibration::uniform(BLACK, WHITE, WB),
+                data,
+            }
+        };
+        transforms.iter().enumerate().map(frame).collect()
+    }
+
+    /// Amplitude of a vertical line pattern of `f` cycles per site relative
+    /// to the mean.
+    fn line(rgb: &[f32], grid: &OutputGrid, f: f64) -> f64 {
+        let l = luma(rgb, WB);
+        let mean = l.iter().map(|&v| v as f64).sum::<f64>() / l.len() as f64;
+        let (mut re, mut im, mut total) = (0f64, 0f64, 0f64);
+        for (n, &v) in l.iter().enumerate() {
+            let i = (n % grid.width) as f64;
+            let tau = std::f64::consts::TAU;
+            let w = 0.5 - 0.5 * (tau * (i + 0.5) / grid.width as f64).cos();
+            let (s, c) = (tau * f * grid.to_site(i, 0.0).0).sin_cos();
+            re += w * (v as f64 - mean) * c;
+            im += w * (v as f64 - mean) * s;
+            total += w;
+        }
+        2.0 * re.hypot(im) / total / mean
+    }
+
+    /// Scale 2 with the prior counted once, so that only the kernel differs.
+    fn at_two(kernel: KernelMode) -> ResolutionParams {
+        ResolutionParams {
+            scale: 2.0,
+            kernel,
+            ..fixed()
+        }
+    }
+
+    #[test]
+    fn dense_kernel_resolves_a_grating_beyond_one_frame() {
+        let t = xtrans20();
+        let (frames, a) = (field(&t, 0.04, Some(NOISE)), exact(&t));
+        let grid = OutputGrid::new(EDGE, 2.0);
+        for color in [ColorMerge::GreenGuided, ColorMerge::Independent] {
+            let lines = [KernelMode::Adaptive, KernelMode::Dense].map(|kernel| {
+                let p = ResolutionParams {
+                    color,
+                    ..at_two(kernel)
+                };
+                let (rgb, _) = merge(&frames, &a, &p, EDGE);
+                [GRATING.0, GRATING.1].map(|f| 100.0 * line(&rgb, &grid, f))
+            });
+            let [adaptive, dense] = lines;
+            println!(
+                "{color:?}, 4% grating at 0.7: adaptive {:.3}% (false line at 0.3 {:.3}%), dense {:.3}% ({:.3}%)",
+                adaptive[0], adaptive[1], dense[0], dense[1]
+            );
+            assert!(dense[0] > 5.0 * adaptive[0], "{lines:?}");
+            // The plan has more samples at some half-site phases than at
+            // others, so a little of the false line is left.
+            assert!(dense[1] < 0.15 * dense[0], "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn dense_kernel_noise() {
+        let t = xtrans20();
+        let (frames, a) = (field(&t, 0.0, Some(NOISE)), exact(&t));
+        let mut alone = a.clone();
+        for f in &mut alone.frames[1..] {
+            f.to_frame = None;
+        }
+        let width = OutputGrid::new(EDGE, 2.0).width;
+        let noise = |a: &Alignment, p: &ResolutionParams| {
+            let rgb = merge(&frames, a, p, EDGE).0;
+            100.0 * crate::measure::patch_noise(&rgb, width, WB).luma_relative_std
+        };
+        let adaptive = noise(&a, &at_two(KernelMode::Adaptive));
+        let dense = noise(&a, &at_two(KernelMode::Dense));
+        let one = noise(&alone, &at_two(KernelMode::Dense));
+        let ratio = dense / adaptive;
+        println!(
+            "flat noise: one frame {one:.3}%, adaptive {adaptive:.3}%, dense {dense:.3}% ({ratio:.2}x)"
+        );
+        assert!(dense > adaptive && dense < one);
+    }
+
+    #[test]
+    fn dense_kernel_needs_dense_samples() {
+        // One frame: the adaptive kernel everywhere.
+        let t = xtrans20();
+        let (frames, a) = (burst(&t[..1], &[], Some(NOISE)), exact(&t[..1]));
+        for color in [ColorMerge::GreenGuided, ColorMerge::Independent] {
+            for scale in [1.0, 1.5, 2.0, 3.0] {
+                let p = ResolutionParams {
+                    scale,
+                    color,
+                    ..ResolutionParams::default()
+                };
+                let dense = ResolutionParams {
+                    kernel: KernelMode::Dense,
+                    ..p.clone()
+                };
+                assert_eq!(
+                    bits(&merge(&frames, &a, &p, EDGE).0),
+                    bits(&merge(&frames, &a, &dense, EDGE).0)
+                );
+            }
+        }
+
+        // The shares of a whole plan, away from the border.
+        let shares = |positions: &[Affine], scale: f64| {
+            let p = ResolutionParams {
+                scale,
+                ..at_two(KernelMode::Dense)
+            };
+            let region = Region {
+                x: 0,
+                y: 0,
+                width: 36,
+                height: 36,
+            };
+            let out = OutputGrid::new(region, scale);
+            let kernels = dense_kernels(&p, out.width * out.height);
+            let lut: Vec<f32> = (0..=LUT)
+                .map(|k| (-(k as f64) / LUT as f64 * LUT_RANGE).exp() as f32)
+                .collect();
+            let splatter = Splatter {
+                out: &out,
+                kernels: &kernels,
+                kernel_j0: 0,
+                lut: &lut,
+                scale,
+                radius: p.radius,
+            };
+            let cfa = XTrans::standard();
+            let mut acc = vec![0f32; kernels.len() * 6];
+            for t in positions {
+                for (x, y) in (0..36 * 36).map(|n| (n % 36, n / 36)) {
+                    let (px, py) = t.inverse().unwrap().apply(x as f64, y as f64);
+                    let c = cfa.color(x, y) as usize;
+                    let q = out.to_output(px, py);
+                    splatter.splat(&mut acc, 6, 3, c, 0, out.height, q, 1.0, 1.0);
+                }
+            }
+            let all = dense_shares(&acc, out.width, scale);
+            let m = (8.0 * scale) as usize;
+            let mut range = [(1f32, 0f32); 2];
+            for j in m..out.height - m {
+                for i in m..out.width - m {
+                    for (r, v) in range.iter_mut().zip(all[j * out.width + i]) {
+                        *r = (r.0.min(v), r.1.max(v));
+                    }
+                }
+            }
+            range
+        };
+        let sixteen = |repeats: usize| -> Vec<Affine> {
+            (0..16)
+                .map(|k| Affine::translation((k % 4) as f64 / 2.0, (k / 4) as f64 / 2.0))
+                .chain((0..repeats).map(|_| Affine::IDENTITY))
+                .collect()
+        };
+        // [red and blue, green], lowest and highest share.
+        assert_eq!(shares(&t, 2.0), [(1.0, 1.0); 2]);
+        assert_eq!(shares(&sixteen(0), 2.0), [(0.0, 0.0), (1.0, 1.0)]);
+        assert_eq!(shares(&sixteen(15), 2.0), [(0.0, 0.0), (1.0, 1.0)]);
+        // Many frames at one position fill nothing.
+        assert_eq!(shares(&[Affine::IDENTITY; 16], 2.0), [(0.0, 0.0); 2]);
+    }
+
+    #[test]
+    fn dense_kernel_and_sharpening_do_not_depend_on_strips() {
+        let t = xtrans20();
+        let (frames, a) = (burst(&t, &[], Some(NOISE)), exact(&t));
+        for color in [ColorMerge::GreenGuided, ColorMerge::Independent] {
+            for kernel in [KernelMode::Adaptive, KernelMode::Dense] {
+                let [whole, small, one] = [1000, 17, 1].map(|strip_rows| {
+                    // One row per strip is slow: a few sites are enough.
+                    let p = ResolutionParams {
+                        color,
+                        sharpen: 1.0,
+                        strip_rows,
+                        ..at_two(kernel)
+                    };
+                    let region = Region {
+                        x: 100,
+                        width: 40,
+                        height: 24,
+                        ..EDGE
+                    };
+                    bits(&merge(&frames, &a, &p, region).0)
+                });
+                assert!(whole == small, "{color:?} {kernel:?}: 17 rows per strip");
+                assert!(whole == one, "{color:?} {kernel:?}: 1 row per strip");
+            }
+        }
+    }
+
+    #[test]
+    fn sharpening_is_small_and_off_at_zero() {
+        let t = xtrans20();
+        let (frames, a) = (burst(&t, &[], None), exact(&t));
+        for kernel in [KernelMode::Adaptive, KernelMode::Dense] {
+            let off = at_two(kernel);
+            let zero = ResolutionParams {
+                sharpen: 0.0,
+                ..off.clone()
+            };
+            let on = ResolutionParams {
+                sharpen: 1.0,
+                ..off.clone()
+            };
+            let plain = merge(&frames, &a, &off, EDGE).0;
+            assert_eq!(bits(&plain), bits(&merge(&frames, &a, &zero, EDGE).0));
+            let sharp = merge(&frames, &a, &on, EDGE).0;
+            // The levels beside the edge, and the furthest values beyond
+            // them in percent of the step. Green: 0.06 and 0.5.
+            let overshoot = |rgb: &[f32]| {
+                let g = rgb.iter().skip(1).step_by(3);
+                let (lo, hi) = g.fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+                100.0 * (0.06 - lo).max(hi - 0.5) / 0.44
+            };
+            let (before, after) = (overshoot(&plain), overshoot(&sharp));
+            let (m0, m1) = (mtf50(&plain, 2.0), mtf50(&sharp, 2.0));
+            println!(
+                "{kernel:?}: --sharpen 1 overshoot {before:.2}% to {after:.2}%, MTF50 {m0:.4} to {m1:.4}"
+            );
+            assert!(after < 2.0, "{kernel:?}: overshoot {after}%");
+            assert!(m1 > 1.005 * m0, "{kernel:?}: MTF50 {m0} to {m1}");
+        }
+        for amount in [-0.1, 2.1, f32::NAN] {
+            let p = ResolutionParams {
+                sharpen: amount,
+                ..fixed()
+            };
+            let refs: Vec<&dyn FrameSource> = frames.iter().map(|f| f as _).collect();
+            let mut sink = ImageSink::new(1, 1);
+            let e = merge_resolution(&refs, &a, &p, &mut sink).unwrap_err();
+            assert!(e.to_string().contains("sharpen"), "{e}");
+        }
+    }
 }
