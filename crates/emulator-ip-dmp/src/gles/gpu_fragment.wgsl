@@ -365,12 +365,16 @@ fn euclidean_div_255(value: i32) -> i32 {
     return value / 255;
 }
 
+// Adding 0.5 before floor rounds the f32 just below 0.5 up to 1.0.
+// Compare the fraction directly to match the CPU's round-to-nearest, ties up.
+fn combiner_input(value: vec4<f32>) -> vec4<i32> {
+    let scaled = clamp(value, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0;
+    return vec4<i32>(scaled) + select(vec4<i32>(0), vec4<i32>(1), fract(scaled) >= vec4<f32>(0.5));
+}
+
 fn combine(case_index: u32, primary: vec4<f32>, texture0: vec4<f32>, texture1: vec4<f32>) -> vec4<f32> {
-    let color = vec4<i32>(floor(clamp(primary, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0 + 0.5));
-    let textures = array<vec4<i32>, 2>(
-        vec4<i32>(floor(clamp(texture0, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0 + 0.5)),
-        vec4<i32>(floor(clamp(texture1, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0 + 0.5)),
-    );
+    let color = combiner_input(primary);
+    let textures = array<vec4<i32>, 2>(combiner_input(texture0), combiner_input(texture1));
     var previous = color;
     for (var unit = 0u; unit < 2u; unit += 1u) {
         let base = 0x2c0u + unit * 8u;

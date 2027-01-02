@@ -2266,7 +2266,8 @@ impl Device for Renderer {
                         s.command_ack = 0;
                         s.regs.insert(o, v);
                     } else {
-                        let writes = s.gles.execute(&data, &mut |a, n| cx.ram_bytes(a, n))?;
+                        let snapshots = s.gles.execute(&data, &mut |a, n| cx.ram_bytes(a, n))?;
+                        let writes = s.gles.dma_writes(&snapshots)?;
                         s.command_ack = 0;
                         s.regs.insert(o, v);
                         s.begin(
@@ -2390,7 +2391,8 @@ impl Device for Renderer {
         {
             return Err("DMP WebGPU result has no matching published request".into());
         }
-        let writes = state.gles.apply_webgpu_result(result)?;
+        let snapshots = state.gles.apply_webgpu_result(result)?;
+        let writes = state.gles.dma_writes(&snapshots)?;
         state.host_request = None;
         state.gpu_lists = state
             .gpu_lists
