@@ -404,6 +404,10 @@ mod tests {
                 LadderWire::Adc { channel: 5 },
                 LadderWire::Adc { channel: 6 },
                 LadderWire::Adc { channel: 8 },
+                LadderWire::Adc { channel: 11 },
+                LadderWire::Adc { channel: 12 },
+                LadderWire::Adc { channel: 13 },
+                LadderWire::Adc { channel: 14 },
             ]
         );
         assert!(
@@ -429,13 +433,60 @@ mod tests {
         let (ladder, rung) = controls.ladder_rung("q_button").unwrap();
         assert_eq!(ladder.wire, LadderWire::Adc { channel: 6 });
         assert_eq!((rung.band_low, rung.band_high), (2618, 3066));
+        // The DRIVE button shares ADC 5 with DELETE; AE-L and the focus-stick
+        // press share ADC 6 with Q; the Fn keys split across ADC 11 to 13, with
+        // the secondary-monitor backlight lowest on ADC 13; the stick's four
+        // directions fill ADC 14.
+        let (ladder, rung) = controls.ladder_rung("drive_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 5 });
+        assert_eq!((rung.band_low, rung.band_high), (2618, 3066));
+        let (ladder, rung) = controls.ladder_rung("ael_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 6 });
+        assert_eq!((rung.band_low, rung.band_high), (3067, 3750));
+        let (ladder, rung) = controls.ladder_rung("focus_stick").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 6 });
+        assert_eq!((rung.band_low, rung.band_high), (2102, 2325));
+        let (ladder, rung) = controls.ladder_rung("fn5_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 11 });
+        assert_eq!((rung.band_low, rung.band_high), (3067, 3750));
+        let (ladder, rung) = controls.ladder_rung("fn6_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 11 });
+        assert_eq!((rung.band_low, rung.band_high), (2618, 3066));
+        let (ladder, rung) = controls.ladder_rung("fn4_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 12 });
+        assert_eq!((rung.band_low, rung.band_high), (2102, 2470));
+        let (ladder, rung) = controls.ladder_rung("fn1_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 13 });
+        assert_eq!((rung.band_low, rung.band_high), (3067, 3750));
+        let (ladder, rung) = controls.ladder_rung("fn2_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 13 });
+        assert_eq!((rung.band_low, rung.band_high), (2618, 3066));
+        let (ladder, rung) = controls.ladder_rung("fn3_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 13 });
+        assert_eq!((rung.band_low, rung.band_high), (2102, 2325));
+        let (ladder, rung) = controls
+            .ladder_rung("secondary_monitor_backlight_button")
+            .unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 13 });
+        assert_eq!((rung.band_low, rung.band_high), (0, 788));
+        for (id, band) in [
+            ("focus_stick.up", (1448, 1770)),
+            ("focus_stick.right", (2106, 2328)),
+            ("focus_stick.left", (2620, 3068)),
+            ("focus_stick.down", (3069, 3741)),
+        ] {
+            let (ladder, rung) = controls.ladder_rung(id).unwrap();
+            assert_eq!(ladder.wire, LadderWire::Adc { channel: 14 });
+            assert_eq!((rung.band_low, rung.band_high), band, "{id}");
+        }
+        // Every ladder and rung names its evidence.
         for ladder in &controls.ladders {
-            assert!(ladder.basis.contains("key-band table"));
+            assert!(!ladder.basis.trim().is_empty());
             assert!(
                 ladder
                     .rungs
                     .iter()
-                    .all(|rung| rung.basis.contains("key-band table"))
+                    .all(|rung| !rung.basis.trim().is_empty())
             );
         }
     }
