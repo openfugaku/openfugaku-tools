@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 35] = [
+const CONTROL_KEYS: [(&str, Key); 39] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -43,11 +43,15 @@ const CONTROL_KEYS: [(&str, Key); 35] = [
     ("selector_left_button", Key::Left),
     ("selector_right_button", Key::Right),
     ("delete_button", Key::Delete),
+    ("drive_button", Key::Drive),
     ("drive_delete_button", Key::Delete),
     ("view_mode_button", Key::ViewMode),
     ("fn1_button", Key::Fn1),
     ("fn2_button", Key::Fn2),
     ("fn3_button", Key::Fn3),
+    ("fn4_button", Key::Fn4),
+    ("fn5_button", Key::Fn5),
+    ("fn6_button", Key::Fn6),
     ("bluetooth_button", Key::Bluetooth),
     ("quick_menu_button", Key::Quick),
     ("focus_stick.up", Key::StickUp),
@@ -230,6 +234,280 @@ fn extension(
         "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
         "xm5" => xm5_extension(options, adc_sample(inputs, 7)?),
         "xt50" => xt50_extension(options),
+        "gfx100ii" => {
+            let fn_ladder = options
+                .ladders
+                .iter_mut()
+                .find(|ladder| ladder.wire == (ladders::Wire::Adc { channel: 13 }))
+                .ok_or("GFX 100 II Fn1 and Fn2 share the ADC 13 ladder")?;
+            for (keys, band_low, band_high, sample) in [
+                ([Key::Fn1, Key::Fn2], 2326, 2617, 2471),
+                ([Key::Fn1, Key::Fn3], 1880, 2101, 1990),
+                ([Key::Fn2, Key::Fn3], 789, 1879, 1400),
+            ] {
+                fn_ladder.sets.push(ladders::ContactSet {
+                    keys: keys.to_vec(),
+                    position: None,
+                    band_low,
+                    band_high,
+                    sample,
+                    basis: "GFX 100 II 2.51 ADC 13 factory band; stock replay reported \
+                            both keys on press and release."
+                        .into(),
+                });
+            }
+            options.front_dial = Some(ladders::QuadratureDial {
+                outputs: ladders::QuadratureOutputs::Adc { channels: [1, 2] },
+                rest_phase: 3,
+                edge_period_ms: 35,
+                edges_per_step: -1,
+                basis: "GFX 100 II 2.51 records 0x1dcc150/178 use mode 1 in 0x1502a68, \
+                        comparing ADC 1/2 with hysteresis thresholds 2560/1536. A stock \
+                        replay from phase 3 emitted key 37 on 3->1 and 36 on 3->2, \
+                        one event per Gray edge in both directions."
+                    .into(),
+            });
+            options.rear_dial = Some(ladders::CommandDial::Quadrature(ladders::QuadratureDial {
+                outputs: ladders::QuadratureOutputs::Gpio {
+                    pins: [Pin { port: 0, pin: 15 }, Pin { port: 0, pin: 12 }],
+                },
+                rest_phase: 3,
+                edge_period_ms: 35,
+                edges_per_step: -1,
+                basis: "GFX 100 II 2.51 rear encoder record 0x1dcc100 samples GPIO \
+                        0.15 and 0.12 (phase high and low bits). With GPIO 0.10 idle, \
+                        stock emitted key 34 on 3->1 and 33 on 3->2, one per Gray edge."
+                    .into(),
+            }));
+            let idle = adc_sample(inputs, 11)?;
+            if !(3751..=4095).contains(&idle) {
+                return Err(format!(
+                    "GFX 100 II ADC 11 starts with a contact held: {idle}"
+                ));
+            }
+            let front_ladder = options
+                .ladders
+                .iter_mut()
+                .find(|ladder| ladder.wire == (ladders::Wire::Adc { channel: 11 }))
+                .ok_or("GFX 100 II Fn5 and front dial press share the ADC 11 ladder")?;
+            front_ladder.rungs.push(ladders::Rung {
+                key: Key::FrontPush,
+                band_low: 2102,
+                band_high: 2325,
+                sample: 2213,
+                basis: "GFX 100 II 2.51 row 26 (CMD2_PUSH) reads ADC 11 in 0x014fe3c0. \
+                        Factory tags 0x3903/0x3901 bound the standalone press. Stock \
+                        replay observed key 38 press at 2213 and release at 4095."
+                    .into(),
+            });
+            for (keys, band_low, band_high, sample) in [
+                ([Key::Fn5, Key::Fn6], 2326, 2617, 2471),
+                ([Key::Fn5, Key::FrontPush], 1880, 2101, 1990),
+                ([Key::Fn6, Key::FrontPush], 100, 1879, 1400),
+            ] {
+                front_ladder.sets.push(ladders::ContactSet {
+                    keys: keys.to_vec(),
+                    position: None,
+                    band_low,
+                    band_high,
+                    sample,
+                    basis: "GFX 100 II 2.51 ADC 11 factory band; stock replay reported \
+                            both keys on press and release."
+                        .into(),
+                });
+            }
+            options.gpio_keys.push(ladders::GpioKey {
+                key: Key::AfOn,
+                pin: Pin { port: 0, pin: 14 },
+                active_high: false,
+                basis: "GFX 100 II 2.51 scanner row 28 reports key 18 on active-low \
+                        GPIO 0.14. Stock names event 0x2028 KEY_FUNC_AF_ON."
+                    .into(),
+            });
+            options.gpio_keys.push(ladders::GpioKey {
+                key: Key::RearPush,
+                pin: Pin { port: 0, pin: 13 },
+                active_high: false,
+                basis: "GFX 100 II 2.51 scanner row 27 (CMD_PUSH) compares GPIO 0.13 \
+                        to the released level 1. A strict stock replay observed key 35 \
+                        press at level 0 and release at level 1."
+                    .into(),
+            });
+            let idle = adc_sample(inputs, 3)?;
+            let mut exposure = positions(&[
+                ("P", &[], 1391, 1789, false),
+                ("S", &[], 993, 1390, false),
+                ("A", &[], 593, 992, false),
+                ("M", &[], 100, 592, false),
+                ("C1", &[], 3875, 4095, false),
+                ("C2", &[], 3438, 3874, false),
+                ("C3", &[], 3013, 3437, false),
+                ("C4", &[], 2599, 3012, false),
+                ("C5", &[], 2192, 2598, false),
+                ("C6", &[], 1790, 2191, false),
+            ]);
+            let initial = exposure
+                .iter_mut()
+                .find(|position| (position.band_low..=position.band_high).contains(&idle))
+                .ok_or_else(|| {
+                    format!("GFX 100 II exposure mode dial cannot start at ADC sample {idle}")
+                })?;
+            initial.sample = idle;
+            options.dials.push(ladders::PositionDial {
+                name: "exposure".into(),
+                aliases: vec!["mode_dial".into()],
+                channel: 3,
+                positions: exposure,
+                basis: "GFX 100 II 2.51 scanner rows 13-22 name ADC 3. Type 1 reads factory \
+                        bands from tags 0x36f8..0x371e and compares the ADC cache at 0x21fbe06. \
+                        Physical keys 57-66 follow P/S/A/M/C1-C6."
+                    .into(),
+            });
+            let idle = adc_sample(inputs, 5)?;
+            let mut mode = positions(&[
+                ("STILL", &[], 3751, 4095, false),
+                ("MOVIE", &[], 3067, 3750, true),
+            ]);
+            let initial = mode
+                .iter_mut()
+                .find(|position| (position.band_low..=position.band_high).contains(&idle))
+                .ok_or_else(|| {
+                    format!("GFX100 II STILL/MOVIE switch cannot start at ADC sample {idle}")
+                })?;
+            initial.sample = idle;
+            options.dials.push(ladders::PositionDial {
+                name: "mode".into(),
+                aliases: vec!["still_movie_mode_switch".into()],
+                channel: 5,
+                positions: mode,
+                basis: "GFX100 II 2.51 row 23 calls 0x14fe5c4, which reads ADC 5. With no buttons \
+                        held, factory tags 0x3857/55 give MOVIE and 0x385b/59 give STILL."
+                    .into(),
+            });
+            let ladder = options
+                .ladders
+                .iter_mut()
+                .find(|ladder| ladder.wire == (ladders::Wire::Adc { channel: 5 }))
+                .ok_or("GFX100 II STILL/MOVIE switch shares the ADC 5 DELETE ladder")?;
+            ladder.sets.push(ladders::ContactSet {
+                keys: vec![Key::Delete],
+                position: Some("MOVIE".into()),
+                band_low: 1880,
+                band_high: 2101,
+                sample: 1990,
+                basis:
+                    "Factory tags 0x3847/45 assert both row 23 and row 25, checked in stock REC."
+                        .into(),
+            });
+            for (keys, position, low, high, basis) in [
+                (
+                    &[Key::Drive][..],
+                    Some("MOVIE"),
+                    2326,
+                    2617,
+                    "Factory tags 0x384f/4d assert rows 23 and 24.",
+                ),
+                (
+                    &[Key::Drive, Key::Delete],
+                    None,
+                    1701,
+                    1879,
+                    "Factory tags 0x3843/41 assert rows 24 and 25.",
+                ),
+                (
+                    &[Key::Drive, Key::Delete],
+                    Some("MOVIE"),
+                    100,
+                    1700,
+                    "Factory tags 0x383f/3d assert rows 23, 24 and 25.",
+                ),
+            ] {
+                ladder.sets.push(ladders::ContactSet {
+                    keys: keys.to_vec(),
+                    position: position.map(str::to_owned),
+                    band_low: low,
+                    band_high: high,
+                    sample: midpoint(low, high),
+                    basis: basis.into(),
+                });
+            }
+            let idle = adc_sample(inputs, 12)?;
+            // The lower three bands encode Fn4 held, not alternate idle levels.
+            let mut focus = positions(&[
+                ("S", &["AF-S"], 3067, 3750, true),
+                ("C", &["AF-C"], 3751, 4095, false),
+                ("M", &["MF"], 2471, 3066, true),
+            ]);
+            let initial = focus
+                .iter_mut()
+                .find(|position| (position.band_low..=position.band_high).contains(&idle))
+                .ok_or_else(|| {
+                    format!("GFX100 II focus selector cannot start at ADC sample {idle}")
+                })?;
+            initial.sample = idle;
+            options.dials.push(ladders::PositionDial {
+                name: "focus".into(),
+                aliases: vec!["focus_mode_selector".into(), "af".into()],
+                channel: 12,
+                positions: focus,
+                basis: "GFX100 II 2.51 scanner rows 10/11/12 read ADC 12 through callbacks \
+                        0x14fe75c/0x14fe6ec/0x14fe67c. Factory bands were checked against \
+                        the configuration page and each position accepted in stock REC."
+                    .into(),
+            });
+            let fn4 = options
+                .ladders
+                .iter_mut()
+                .find(|ladder| ladder.wire == (ladders::Wire::Adc { channel: 12 }))
+                .ok_or("GFX 100 II Fn4 shares the ADC 12 focus selector")?;
+            for (position, band_low, band_high, sample) in
+                [("S", 1880, 2101, 1990), ("M", 100, 1879, 1400)]
+            {
+                fn4.sets.push(ladders::ContactSet {
+                    keys: vec![Key::Fn4],
+                    position: Some(position.into()),
+                    band_low,
+                    band_high,
+                    sample,
+                    basis: "GFX 100 II 2.51 exact replay reports Fn4 and the selected \
+                            focus position together in this factory band."
+                        .into(),
+                });
+            }
+            let rear_ladder = options
+                .ladders
+                .iter_mut()
+                .find(|ladder| ladder.wire == (ladders::Wire::Adc { channel: 6 }))
+                .ok_or("GFX 100 II AE-L, Q and stick share the ADC 6 ladder")?;
+            for (keys, band_low, band_high, sample) in [
+                ([Key::AeLock, Key::Quick], 2326, 2617, 2471),
+                ([Key::AeLock, Key::StickPush], 1880, 2101, 1990),
+                ([Key::Quick, Key::StickPush], 100, 1879, 1400),
+            ] {
+                rear_ladder.sets.push(ladders::ContactSet {
+                    keys: keys.to_vec(),
+                    position: None,
+                    band_low,
+                    band_high,
+                    sample,
+                    basis: "GFX 100 II 2.51 ADC 6 factory band; stock replay reported \
+                            both contacts on press and release."
+                        .into(),
+                });
+            }
+            // 2.51 reports ADC 14 directions only while the ADC 6 contact
+            // predicate (0x14ff970) is active; the contact alone is stick push.
+            options.coupled_contacts.extend(
+                [
+                    Key::StickUp,
+                    Key::StickDown,
+                    Key::StickLeft,
+                    Key::StickRight,
+                ]
+                .map(|key| (key, Key::StickPush)),
+            );
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
@@ -2128,6 +2406,26 @@ fn extension_ids(
                 ("ss", "shutter_speed_dial"),
             ],
         ),
+        "gfx100ii" => (
+            &[
+                (Key::AfOn, "afon_button", "AF-ON button"),
+                (
+                    Key::RearPush,
+                    "rear_command_dial.press",
+                    "Rear command dial press",
+                ),
+                (
+                    Key::FrontPush,
+                    "front_command_dial.press",
+                    "Front command dial press",
+                ),
+            ],
+            &[
+                ("exposure", "mode_dial"),
+                ("focus", "focus_mode_selector"),
+                ("mode", "still_movie_mode_switch"),
+            ],
+        ),
         _ => (&[], &[]),
     }
 }
@@ -2493,7 +2791,7 @@ mod tests {
             ("xe5-112", "xe5"),
             ("xs20-330", "xs20"),
             ("x100vi-131", "x100vi"),
-            ("xt50-132", "xt50"),
+            ("gfx100ii-251", "gfx100ii"),
         ]
         .map(|(configuration, body)| {
             let document = ResolvedConfiguration::bundled(configuration)
@@ -2816,6 +3114,34 @@ mod tests {
         assert!(pins.contains(&(15, 6, false)));
         assert!(pins.contains(&(15, 7, false)));
         assert!(!pins.contains(&(0, 13, false)) && !pins.contains(&(0, 14, false)));
+    }
+
+    #[test]
+    fn gfx100ii_focus_selector_keeps_the_starting_adc_sample() {
+        for (idle, expected) in [(4095, [3408, 4095, 2768]), (2500, [3408, 3923, 2500])] {
+            let mut resolved = ResolvedConfiguration::bundled("gfx100ii-251").unwrap();
+            for input in &mut inputs(&mut resolved).blocks {
+                if let ApplicationBlockInput::Adc { samples, .. } = input {
+                    samples[12] = idle;
+                }
+            }
+            let options = ladders(&resolved).unwrap().unwrap();
+            let focus = options
+                .dials
+                .iter()
+                .find(|dial| dial.name == "focus")
+                .unwrap();
+            assert_eq!(focus.channel, 12);
+            for ((position, label), sample) in
+                focus.positions.iter().zip(["S", "C", "M"]).zip(expected)
+            {
+                assert_eq!((position.label.as_str(), position.sample), (label, sample));
+            }
+            assert_eq!(
+                panel_names(&resolved).unwrap().positions["focus"].0,
+                "focus_mode_selector"
+            );
+        }
     }
 
     #[test]

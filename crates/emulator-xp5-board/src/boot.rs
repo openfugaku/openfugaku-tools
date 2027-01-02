@@ -4575,8 +4575,12 @@ mod tests {
         assert_eq!(spi.options["wire"]["kind"].as_str(), Some("unconnected"));
     }
 
+    /// The GFX100 II lens mount is invented: the body declares an X-mount on
+    /// spi0 (`0xff910000`) with the X-T5 pad set as a placeholder and mounts
+    /// the invented GF63mmF2.8 R WR peer, so the emulator presents an
+    /// interchangeable-lens body. No GFX lens traffic has been observed.
     #[test]
-    fn gfx_does_not_attach_a_lens_to_unverified_spi0() {
+    fn gfx_lens_mount_wires_the_invented_gf_peer() {
         use super::{catalog_dram, device_windows};
         use fujimod_catalog_resolution::ResolvedConfiguration;
 
@@ -4586,8 +4590,54 @@ mod tests {
             .iter()
             .find(|window| window.base == 0xff91_0000)
             .unwrap();
-        assert_eq!(spi.kind, "pl022");
-        assert_eq!(spi.options["wire"]["kind"].as_str(), Some("unconnected"));
+        let wire = spi.options["wire"].as_table().unwrap();
+        assert_eq!(wire["kind"].as_str(), Some("x-mount-lens"));
+        assert_eq!(wire["lens"].as_str(), Some("gf63mmf2.8-r-wr"));
+        assert_eq!(
+            wire["description"]["id"].as_str(),
+            Some("gf63mmf2.8-r-wr-lens")
+        );
+        let pin = |value: &toml::Value| {
+            (
+                value["port"].as_integer().unwrap(),
+                value["pin"].as_integer().unwrap(),
+            )
+        };
+        assert_eq!(pin(&wire["detect"]), (0, 11));
+        assert_eq!(
+            wire["sense"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(pin)
+                .collect::<Vec<_>>(),
+            [(10, 0), (10, 1), (10, 2)]
+        );
+        assert_eq!(
+            wire["supplies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(pin)
+                .collect::<Vec<_>>(),
+            [(15, 9), (15, 10)]
+        );
+        assert_eq!(pin(&wire["ready"]), (14, 1));
+        assert_eq!(wire["ready_mux"].as_integer(), Some(3));
+        assert_eq!(wire["ready_low_line"].as_integer(), Some(131));
+        assert_eq!(wire["ready_high_line"].as_integer(), Some(115));
+        assert_eq!(
+            wire["sense_unpowered"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|level| level.as_bool().unwrap())
+                .collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        assert_eq!(wire["startup_us"].as_integer(), Some(2000));
+        assert_eq!(wire["busy_us"].as_integer(), Some(20000));
+        assert_eq!(wire["operation_us"].as_integer(), Some(1000));
     }
 
     #[test]

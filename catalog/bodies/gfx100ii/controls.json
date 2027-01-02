@@ -578,6 +578,13 @@
       "basis": "The firmware reads this ADC channel at 12-bit resolution. Bands come from the firmware's factory key-band table; a body with its own valid configuration store reads its own bands. No released level is established: it is this channel's idle sample, a property of the body.",
       "rungs": [
         {
+          "control_id": "drive_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "GFX100 II 2.51 scanner row 24, key 105, reads ADC 5 in callback 0x14fe50c. The stock factory words at tags 0x3853 and 0x3851 give the isolated DRIVE band."
+        },
+        {
           "control_id": "delete_button",
           "band_low": 2102,
           "band_high": 2325,
@@ -594,6 +601,20 @@
       "levels": 4096,
       "basis": "The firmware reads this ADC channel at 12-bit resolution. Bands come from the firmware's factory key-band table; a body with its own valid configuration store reads its own bands. No released level is established: it is this channel's idle sample, a property of the body.",
       "rungs": [
+        {
+          "control_id": "ael_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Scanner row 29 reports key 19; its stock event 0x2025 is KEY_FUNC_AE_LOCK."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "GFX 100 II 2.51 contact predicate 0x14ff970 reads the ADC 6 cache at 0x21fbe0c and accepts factory halfwords 0x38b7 (low) and 0x38b5 (high). This band does not activate the Q predicate at 0x14fe298."
+        },
         {
           "control_id": "q_button",
           "band_low": 2618,
@@ -631,6 +652,123 @@
           "band_high": 3750,
           "sample": 3408,
           "basis": "Band 3067..3750, derived from the firmware's factory key-band table (scanner row 31, debug key K_PLAY, UI event 10, low word 0x38ef, high word 0x38ed); no other control on this wire accepts it. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 11
+      },
+      "levels": 4096,
+      "basis": "GFX 100 II 2.51 scanner row 7 compares the ADC 11 cache with factory key bands.",
+      "rungs": [
+        {
+          "control_id": "fn5_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Exact stock replay reported key 29 press and release and showed PERFORMANCE BOOST/AF, the factory Fn5 action."
+        },
+        {
+          "control_id": "fn6_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Scanner row 8 reports key 30 at sample 2842; stock names its event 59 KEY_FUNCTION6."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 12
+      },
+      "levels": 4096,
+      "basis": "GFX 100 II 2.51 shares the Fn4 button with the focus selector. The rung describes AF-C; the native board models the other focus positions.",
+      "rungs": [
+        {
+          "control_id": "fn4_button",
+          "band_low": 2102,
+          "band_high": 2470,
+          "sample": 2286,
+          "basis": "Scanner row 9 reports key 28 at sample 2286; stock names its event 57 KEY_FUNCTION4."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 13
+      },
+      "levels": 4096,
+      "basis": "GFX 100 II 2.51 scanner rows 3 through 6 compare the ADC 13 cache with factory key bands. Exact stock replay confirmed the physical events.",
+      "rungs": [
+        {
+          "control_id": "fn1_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Key 25 press and release; stock showed FACE ON/EYE AUTO."
+        },
+        {
+          "control_id": "fn2_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Key 26 press and release; stock showed SUBJECT DETECTION ON/ANIMAL."
+        },
+        {
+          "control_id": "fn3_button",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "Key 27 press and release at 2213. Stock names event 56 KEY_FUNCTION3 and shows the exposure-compensation dial indicator while held."
+        },
+        {
+          "control_id": "secondary_monitor_backlight_button",
+          "band_low": 0,
+          "band_high": 788,
+          "sample": 500,
+          "basis": "Key 104 press and release at 500; stock names its event 73 KEY_LIGHT."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "GFX 100 II 2.51 reads ADC 14 at 0x14ffa6c and scans the inclusive factory halfword bands in table order at 0x1dcb190. The cardinal directions use their band midpoints. The other bands select diagonal events, not additional bindings.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 1448,
+          "band_high": 1770,
+          "sample": 1609,
+          "basis": "Factory halfwords 0x386b (low) and 0x3869 (high), physical code 0x31, scanner row 39, UI event 60."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 2106,
+          "band_high": 2328,
+          "sample": 2217,
+          "basis": "Factory halfwords 0x3873 (low) and 0x3871 (high), physical code 0x33, scanner row 37, UI event 62."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2620,
+          "band_high": 3068,
+          "sample": 2844,
+          "basis": "Factory halfwords 0x387b (low) and 0x3879 (high), physical code 0x34, scanner row 35, UI event 66."
+        },
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 3069,
+          "band_high": 3741,
+          "sample": 3405,
+          "basis": "Factory halfwords 0x387f (low) and 0x387d (high), physical code 0x32, scanner row 34, UI event 64."
         }
       ]
     }

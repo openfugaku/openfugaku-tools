@@ -873,6 +873,18 @@
         ]
       }
     },
+    "shoot_without_lens": {
+      "store": "settings",
+      "offset": 1854,
+      "values": {
+        "on": [
+          0
+        ],
+        "off": [
+          1
+        ]
+      }
+    },
     "debug": {
       "store": "configuration",
       "offset": 247,

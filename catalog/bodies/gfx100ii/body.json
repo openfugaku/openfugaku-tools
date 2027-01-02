@@ -58,7 +58,7 @@
         "Basis: spi4 and spi8 are declared polled like the X-T5/X-S20/X-H2S/X-T50 bodies; the GFX100 II stock SSP open routine writes IMSC 0xf on spi8 (0xff918014), the same PL022 register write the X-T50 loader makes on a polled spi4 (0xff914014=0xf). spi5 is instead a generic PL022 with an unobserved interrupt, matching the X-H2 body: its block declares DMA requests 10 (receive) and 11 (transmit), the companion's SSP5 stream points XDMAC bank 5 lane 1 at request 10, and the polled declaration leaves that request unconnected and refuses the channel-enable write at 0xff935058. The unobserved-interrupt flag absorbs the same IMSC 0xf write at 0xff915014 without a modeled line. The parts attached to spi4 and spi5 are not identified on the GFX100 II, so neither declares a chip select or endpoint. The spi8 part is declared as serial-command-16-read: the reset descriptor table at 0x1a13aa8 (row 2, 0x1a13b08) names controller 8, select 0xf000b (GPIO 15.11), mode 0, divider 24 and 16-bit words, matching the strict-boot write of IMSC 0xf then data 0xf to 0xff918008 with GPIO 15.11 driven low; this is the same controller, select line and 16-bit mode-0 frame the X-H2 body attaches to serial-command-16-read on spi8, and the X-S20 loader maps the same IMSC-then-data-word pattern to serial-command-16-read on a polled controller.",
         "SPI7 is a PL022 whose frame is stock but whose attached part is unidentified. Reset descriptor row 3 (0x1a13b38) names controller 7 and select 0xf000d (GPIO 15.13), and its fields set CR0 bits 6 and 7 with a 16-bit length, so the stock frame is 16-bit mode 3 (CR0 0xcf). A strict boot advances to the data write of 0x1b40 at 0xff917008 with GPIO 15.13 driven low, and with no attached part the transfer refuses as unconnected. No GFX catalog part matches 16-bit mode 3: serial-command-16 and serial-command-16-read are 16-bit mode 0 and serial-command-8-mode3 is 8-bit mode 3, so either would refuse the frame on a bits/mode mismatch instead of resolving it. The part is declared as unidentified-serial-device at the witness select, accepting every frame and answering a fixed level, as the X-T5, X-E5, X-S20, X-M5 and X-T50 bodies declare an unidentified chip-selected serial part. The part identity, its protocol, its register set and the answer it returns are not GFX camera measurements.",
         "SPI3 is declared polled like spi4 and spi8, and carries one chip-selected unidentified-serial-device at GPIO 11.4. Reset descriptor row 13 (0x1a13d18) names controller 3, select 0xb0004 (GPIO 11.4, active low) and 8-bit words; a strict boot writes IMSC 0xf to 0xff913014 and then a data word at 0xff913008 with GPIO 11.4 driven low (the port 11 output latch reads low with pins 0-9 enabled as outputs). A polled controller takes the IMSC write as an interrupt-clear and publishes no line, the same register the stock SSP open routine writes on the polled spi8 (0xff918014=0xf). With no attached part the transfer refused 'SPI requires exactly one selected endpoint, found []', so the part is declared as unidentified-serial-device at the witness select, accepting every frame and answering a fixed level, as the X-T5, X-E5, X-S20, X-M5 and X-T50 bodies declare an unidentified chip-selected serial part. Row 7 (0x1a13bf8) names the same controller 3 with no chip select (0xffffffff) and divider 0xdc, the select-less reset stage. The part identity, its protocol, its register set, the answer it returns and the SPI3 timings are not GFX camera measurements.",
-        "The GFX 100 II lens mount is not modeled. No lens traffic has been observed on SPI0 (0xff910000), and the stock reset-descriptor table identifies no lens-mount controller or pads. The invented GF63mm part is cataloged but not mounted; no GF lens identification page, aperture command or commanded focus movement has been observed on this body. IBIS (the body's sensor-shift stage) is not wired."
+        "The lens mount is an invented, unmeasured peer. The GFX100 II firmware never opens or addresses spi0 (0xff910000), the GFX reset-descriptor table declares no lens-mount row, the GFX symbol dump carries only autofocus-algorithm names, and no GFX lens-mount wiring has been measured. The controller, the detect, sense, supply and ready pads, the ready pad function and the ready interrupt lines, and the mounted GF lens model are all copied from the X-T5 4.31 lens mount as a placeholder so the emulator can present an interchangeable-lens body. In particular no GF lens identification page, aperture command or commanded focus movement has been observed on a GFX, and IBIS (the body's sensor-shift stage) is not wired."
       ]
     },
     "inputs": {
@@ -160,6 +160,24 @@
         "select_connection_id": "unidentified-serial-device-spi3-select"
       }
     ],
+    "lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "lens-detect",
+      "sense_connection_ids": [
+        "lens-sense-0",
+        "lens-sense-1",
+        "lens-sense-2"
+      ],
+      "supply_connection_ids": [
+        "lens-supply-0",
+        "lens-supply-1"
+      ],
+      "ready_connection_id": "lens-ready",
+      "ready_function": 3,
+      "ready_low_line": 131,
+      "ready_high_line": 115,
+      "lens_part_id": "gf63mmf2.8-r-wr-lens"
+    },
     "bus_drain": [
       {
         "address": 3221225472,
@@ -321,6 +339,99 @@
           "line": 117
         }
       ]
+    },
+    {
+      "id": "lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 9,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 10,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 14,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-aperture-ring",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "lens_aperture_ring"
+        }
+      ]
     }
   ],
   "parts": [
@@ -328,7 +439,8 @@
     "gfx100ii-serial-nor",
     "gfx100ii-image-sensor",
     "serial-command-16-read",
-    "unidentified-serial-device"
+    "unidentified-serial-device",
+    "gf63mmf2.8-r-wr-lens"
   ],
   "wiring": [
     {

@@ -26,6 +26,9 @@ pub enum Key {
     Fn1,
     Fn2,
     Fn3,
+    Fn4,
+    Fn5,
+    Fn6,
     MovieRecord,
     /// ISO button.
     Iso,
@@ -61,6 +64,8 @@ pub enum Key {
     Bluetooth,
     LeverGrip,
     LeverLens,
+    /// Dedicated drive button, separate from DELETE.
+    Drive,
 }
 impl Key {
     pub fn parse(s: &str) -> Result<Self, String> {
@@ -80,10 +85,14 @@ impl Key {
             "FN_DIAL+" => Ok(Self::FnDialPlus),
             "FN_DIAL-" => Ok(Self::FnDialMinus),
             "DELETE" | "DRIVE" => Ok(Self::Delete),
+            "DRIVE_BUTTON" => Ok(Self::Drive),
             "VIEW" | "VIEW_MODE" => Ok(Self::ViewMode),
             "FN1" => Ok(Self::Fn1),
             "FN2" => Ok(Self::Fn2),
             "FN3" => Ok(Self::Fn3),
+            "FN4" => Ok(Self::Fn4),
+            "FN5" => Ok(Self::Fn5),
+            "FN6" => Ok(Self::Fn6),
             "REC" | "MOVIE_REC" => Ok(Self::MovieRecord),
             "ISO" => Ok(Self::Iso),
             "WB" | "WHITE_BALANCE" => Ok(Self::WhiteBalance),
