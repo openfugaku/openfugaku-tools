@@ -5,16 +5,6 @@
   "soc_id": "xpp",
   "hardware": {
     "board": {
-      "block_overrides": [
-        {
-          "block_id": "capture0",
-          "device": {
-            "model": "input_capture",
-            "channels": 5,
-            "basis": "X-Pro2 5.11 0xb2a340 polls channel status at +0xc with 0x20-byte channel spacing. 0xb2a3a4 acknowledges status bits 0 and 16 at the same word. 0xb2a2c0 reads and rewrites individual bits of the bank control at +0xa0. This application profile declares the disabled bank with reset-zero status. Active transfers, input timing and capture samples remain unqualified."
-          }
-        }
-      ],
       "dram_basis": "The application profile uses the firmware's address space. Installed DRAM capacity is unknown."
     },
     "reset_inputs": {
@@ -34,6 +24,14 @@
           372,
           600
         ]
+      },
+      "capture": {
+        "base": 4294111232,
+        "channel": 2,
+        "irq": 90,
+        "completion_ticks": 9000,
+        "timing": "Completion latency is a bracketed test value from the channel-2 completion tests, not measured hardware timing.",
+        "basis": "X-Pro2 5.11: the startup worker's kernel input service (handler 0x51b04, SDK caller 0xba0398) resets channel 2 at +0x40 and sets bank control bits at +0xa0, and the PL330 stores its two-word request to channel 2's transmit register at 0xfff2f044. The app driver 0xb2a340 polls channel status words at +0xc with 0x20-byte channel spacing and 0xb2a3a4 acknowledges bits 0 and 16 at the same word. The bank's status output drives GIC line 90."
       },
       "flash_aperture": {
         "basis": "The stock X-Pro2 update supplies the inverted NOR contents at DAT offset 0x25c. The application profile starts with the update contents and no captured settings or calibration.",
@@ -192,7 +190,14 @@
             "register": 96,
             "value": 16
           }
-        ]
+        ],
+        "clock": {
+          "basis": "Borrowed from the X-T20 2.11 body, not measured on an X-Pro2; the X-Pro2 register table places the calendar at the same registers 0x41..0x45 (rows 9..13). X-T20 basis: Declared input. The sub-CPU keeps the calendar as seconds since 2000-01-01 00:00 in registers 0x41..0x44 (register-table rows 9..12 of 0xed6a0c), least significant byte first: 0xc70058 reads the four bytes until the low byte reads the same twice, and 0xc75800 converts the count (0xce7230). 0xc700c0 sets the clock: it writes 0 to register 0x45 (row 13), the four bytes, 1 to 0x45 and 0 to 0x46. No code reads 0x45, so it is taken as the run/hold control. The count is not measured on the camera; 846555480 is 2026-10-29 02:18, the local time of the s1 reference capture. Device time runs at 48 MHz.",
+          "first": 65,
+          "hold": 69,
+          "seconds": 846555480,
+          "ticks_per_second": 48000000
+        }
       },
       "usb_cable": {
         "basis": "X-Pro2 5.11 VBUS check at 0x013fe1b8 passes 0x1000e to the GPIO reader at 0x00b0c294. The reader selects bank 1, bit 14, and the USB task at 0x01404964 treats 1 as connected. The initial GPIO level is low. The declared high-speed link uses the X-Pro2 research profile's USB controller speed 0.",
