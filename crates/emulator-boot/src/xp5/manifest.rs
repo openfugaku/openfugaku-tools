@@ -324,6 +324,30 @@ mod tests {
         }
     }
 
+    /// The DDR tables of X-H2 5.33 and X-H2S 7.30 list the same four regions, and movie mode uses
+    /// the ones above 4 GiB. X-H2 5.33 has all of them as RAM. The X-H2S alone leaves the first
+    /// 16 KiB at 0x180000000 to its bus drain.
+    #[test]
+    fn xh2_533_and_xh2s_730_declare_the_dram_regions_their_firmware_lists() {
+        for (firmware, last) in [("xh2-533", 0x1_8000_0000u64), ("xh2s-730", 0x1_8000_4000)] {
+            let state = BootState::for_firmware(firmware, None).unwrap();
+            for (base, end) in [
+                (0, 0x8000_0000),
+                (0x8000_0000, 0xf000_0000),
+                (0x1_0000_0000, 0x1_8000_0000),
+                (last, 0x2_0000_0000),
+            ] {
+                assert!(
+                    state
+                        .ram
+                        .iter()
+                        .any(|ram| ram.dram && ram.base <= base && end <= ram.base + ram.size),
+                    "{firmware}: no DRAM at {base:#x}..{end:#x}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn viewfinder_writes_use_spi_mode_zero() {
         for firmware in ["xh2s-730", "xs20-330", "xt5-432"] {
@@ -493,6 +517,40 @@ mod tests {
         assert_eq!(wire["ready_mux"].as_integer(), Some(3));
         assert_eq!(wire["ready_low_line"].as_integer(), Some(131));
         assert_eq!(wire["ready_high_line"].as_integer(), Some(115));
+    }
+
+    #[test]
+    fn xh2_boot_attaches_the_x_mount_lens_to_ssp0() {
+        for firmware in ["xh2-530", "xh2-533"] {
+            let state = BootState::for_firmware(firmware, None)
+                .unwrap()
+                .with_catalog_windows(
+                    &fujimod_catalog_resolution::ResolvedConfiguration::bundled(firmware).unwrap(),
+                )
+                .unwrap();
+            let lens = state
+                .device
+                .iter()
+                .find(|window| window.base == 0xff91_0000)
+                .expect("X-H2 lens bus");
+            assert_eq!(lens.kind, "pl022", "{firmware}");
+            let wire = &lens.options["wire"];
+            assert_eq!(wire["kind"].as_str(), Some("x-mount-lens"), "{firmware}");
+            assert_eq!(wire["lens"].as_str(), Some("xf18-55"), "{firmware}");
+            let pad = |key: &str| {
+                let pin = &wire[key];
+                (pin["port"].as_integer(), pin["pin"].as_integer())
+            };
+            assert_eq!(pad("detect"), (Some(0), Some(11)), "{firmware}");
+            assert_eq!(pad("ready"), (Some(14), Some(1)), "{firmware}");
+            assert_eq!(wire["ready_mux"].as_integer(), Some(3), "{firmware}");
+            assert_eq!(wire["ready_low_line"].as_integer(), Some(131), "{firmware}");
+            assert_eq!(
+                wire["ready_high_line"].as_integer(),
+                Some(115),
+                "{firmware}"
+            );
+        }
     }
 
     #[test]

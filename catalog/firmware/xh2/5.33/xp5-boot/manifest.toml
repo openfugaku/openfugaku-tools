@@ -1,5 +1,6 @@
 # X-H2 5.33: the X-H2 5.30 board with this update's streams and profile. Code addresses
-# cited below are 5.30's; 5.30 and 5.33 share the pre-handoff kernel code (0x58420..0x58480).
+# cited below are 5.30's unless a comment names 5.33; 5.30 and 5.33 share the
+# pre-handoff kernel code (0x58420..0x58480).
 #
 # Cold OS boot: EL3 -> EL1t handoff at 0x5847c, after stock 0x58420..0x58478
 # (the X-T5 4.31 kernel shape; loader tail 0x2318..0x232c passes x0 = [0x13008] =
@@ -30,11 +31,26 @@ dram = true
 # 0xf at 0x18f49f4): 0+0x80000000, 0x80000000+0x70000000, 0x100000000+0x80000000 and
 # 0x180000000+0x80000000. The drain helper's 0x80000000 read (0x14d1c44) therefore reads
 # RAM, as the X-T5's slot 1 does: the body's bus drain there lies in DRAM and is not built.
-# Installed capacity is unmeasured; the two regions above 4 GiB are not declared until the
-# firmware reaches them.
+# Installed capacity is unmeasured.
 [[ram]]
 base = 0x80000000
 size = 0x70000000
+dram = true
+
+# The two regions above 4 GiB of the same table, at 0x18eb9f8 in 5.33 (mask 0xf at 0x18eb9f4,
+# all four enabled). Movie mode keeps its sensor RAW frames there: in 4K HQ 29.97 the RAW writer
+# cycles through ten buffers, five from 0x118fb88ec and five from 0x18008c8ec. Without these
+# regions a run started through the boot ROM stops soon after the dial moves to Movie. 5.33 drains
+# both ports with discarded word reads of 0x100000000 and 0x180000000 (0x14c8a4c, 0x14c8c30),
+# which read this RAM.
+[[ram]]
+base = 0x100000000
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x180000000
+size = 0x80000000
 dram = true
 
 # Companion SRAM, main view (the SoC's companion-sram region): 0x13fb120 copies the
