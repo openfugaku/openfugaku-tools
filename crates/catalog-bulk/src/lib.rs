@@ -144,6 +144,17 @@ pub enum BulkSource {
         /// Bytes the stock setup writes and each E1 request may return.
         capacity: u32,
     },
+    /// 32-bit registered scratch and a 64-bit source, as the GFX100S and the
+    /// GFX50S II compile X-Processor 4's pattern transfer. Adding an offset
+    /// carries into the high word, so the base is zero while reading.
+    PatternWideSource {
+        /// Address of the registered 32-bit scratch pointer and capacity.
+        registered_buffer: u64,
+        /// Address of the 64-bit source pointer and 32-bit capacity.
+        source_state: u64,
+        /// Bytes the stock setup writes and each E1 request may return.
+        capacity: u32,
+    },
     /// Stock pattern setup with a 64-bit source; the source base is then set
     /// to zero so offsets are addresses, and restored after each read.
     PatternZeroBase {
@@ -399,6 +410,7 @@ impl FirmwareBulk {
                 return fail("query capacities must be positive");
             }
             BulkSource::Pattern { capacity: 0, .. }
+            | BulkSource::PatternWideSource { capacity: 0, .. }
             | BulkSource::PatternZeroBase { capacity: 0, .. } => {
                 return fail("pattern capacity must be positive");
             }

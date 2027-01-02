@@ -539,6 +539,18 @@ impl Source {
                 selected.extend(capacity.to_le_bytes());
                 (*source_state, original, selected, capacity)
             }
+            BulkSource::PatternWideSource {
+                source_state,
+                registered_buffer,
+                capacity,
+            } => {
+                let descriptor = access.raw(*registered_buffer, 8).await?;
+                let capacity = transfer_capacity(access, word(&descriptor, 4), *capacity)?;
+                let original = access.raw(*source_state, 12).await?;
+                let mut selected = vec![0; 8];
+                selected.extend(capacity.to_le_bytes());
+                (*source_state, original, selected, capacity)
+            }
             BulkSource::PatternZeroBase {
                 source_state,
                 registered_buffer,
@@ -722,6 +734,9 @@ impl Source {
                     saved: None,
                 })
             }
+            BulkSource::PatternWideSource { .. } => Err(BulkError::Check(
+                "A wide-source body reads only through a borrowed publication".into(),
+            )),
             BulkSource::PatternZeroBase {
                 registered_buffer,
                 source_state,

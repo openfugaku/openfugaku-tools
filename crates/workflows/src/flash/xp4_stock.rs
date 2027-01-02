@@ -204,6 +204,9 @@ fn registered_buffer(bulk: &FirmwareBulk) -> bulk::Result<u64> {
     match &bulk.source {
         BulkSource::Pattern {
             registered_buffer, ..
+        }
+        | BulkSource::PatternWideSource {
+            registered_buffer, ..
         } => Ok(*registered_buffer),
         _ => Err(BulkError::Check(
             "The XP4 stock reader needs a registered 32-bit diagnostic buffer".into(),

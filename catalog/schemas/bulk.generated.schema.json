@@ -214,6 +214,41 @@
         },
         {
           "additionalProperties": false,
+          "description": "32-bit registered scratch and a 64-bit source, as the GFX100S and the\nGFX50S II compile X-Processor 4's pattern transfer. Adding an offset\ncarries into the high word, so the base is zero while reading.",
+          "properties": {
+            "capacity": {
+              "description": "Bytes the stock setup writes and each E1 request may return.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "mechanism": {
+              "const": "pattern_wide_source",
+              "type": "string"
+            },
+            "registered_buffer": {
+              "description": "Address of the registered 32-bit scratch pointer and capacity.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source_state": {
+              "description": "Address of the 64-bit source pointer and 32-bit capacity.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "mechanism",
+            "registered_buffer",
+            "source_state",
+            "capacity"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Stock pattern setup with a 64-bit source; the source base is then set\nto zero so offsets are addresses, and restored after each read.",
           "properties": {
             "capacity": {

@@ -75,6 +75,13 @@ pub(crate) fn zero_base_camera() -> FirmwareBulk {
         capacity: 32,
     })
 }
+fn wide_source_camera() -> FirmwareBulk {
+    facts(BulkSource::PatternWideSource {
+        registered_buffer: 0x1300,
+        source_state: 0x1400,
+        capacity: 32,
+    })
+}
 pub(crate) fn limits() -> Limits {
     Limits {
         memory: DebugMemoryLimits {
@@ -293,6 +300,65 @@ fn zero_base_source_is_restored_after_reading_addresses_directly() {
 }
 
 #[test]
+fn wide_source_borrows_and_restores_all_twelve_publication_bytes() {
+    let original = [7u8; 12];
+    let camera = wide_source_camera();
+    for (bulk, good) in [(b"stoc", true), (b"oops", false)] {
+        let mut steps = qualified();
+        // The scratch descriptor is eight bytes: a 32-bit pointer, then the capacity.
+        steps.extend(read(0x1300, &words(&[0x10_0000, 64])));
+        steps.extend(read(0x1400, &original));
+        steps.extend(write(0x1400, &words(&[0, 0, 64])));
+        steps.extend(read(0x1400, &words(&[0, 0, 64])));
+        steps.extend(read(0x1000, b"stoc"));
+        steps.extend(data(0x1000, bulk));
+        if good {
+            steps.extend(data(0x1800, &[[3; 32], [4; 32]].concat()));
+        }
+        steps.extend(read(0x1400, &words(&[0, 0, 64])));
+        steps.extend(write(0x1400, &original));
+        steps.extend(read(0x1400, &original));
+        let (mut session, script) = opened(steps);
+        let result = block_on(read_bulk(
+            &mut session,
+            &camera,
+            limits(),
+            camera_scope_range(&camera),
+        ));
+        assert_eq!(result.is_ok(), good);
+        if let Ok(read) = result {
+            assert_eq!(read.data, [[3; 32], [4; 32]].concat());
+            assert_eq!(read.overwritten, None);
+        }
+        assert_eq!(script.remaining(), 0, "the source is restored either way");
+    }
+}
+
+#[test]
+fn wide_source_withholds_restoration_from_another_owner() {
+    let camera = wide_source_camera();
+    let mut steps = qualified();
+    steps.extend(read(0x1300, &words(&[0x10_0000, 64])));
+    steps.extend(read(0x1400, &[7u8; 12]));
+    steps.extend(write(0x1400, &words(&[0, 0, 64])));
+    steps.extend(read(0x1400, &words(&[0, 0, 64])));
+    steps.extend(read(0x1000, b"stoc"));
+    steps.extend(data(0x1000, b"oops"));
+    // Stock republished its own source: writing the old one back would corrupt it.
+    steps.extend(read(0x1400, &words(&[0x5000, 1, 64])));
+    let (mut session, script) = opened(steps);
+    let error = block_on(read_bulk(
+        &mut session,
+        &camera,
+        limits(),
+        camera_scope_range(&camera),
+    ))
+    .unwrap_err();
+    assert!(error.to_string().contains("changed owner"), "{error}");
+    assert_eq!(script.remaining(), 0);
+}
+
+#[test]
 fn zero_base_refuses_a_registered_capacity_smaller_than_the_located_contract() {
     let mut steps = qualified();
     steps.extend(read(0x1300, &words(&[0x20_0000, 0, 31])));
@@ -407,6 +473,7 @@ fn preserving_reads_support_every_source_family_and_restore_without_pattern_writ
                 source_state: 0x1400,
                 capacity: 32,
             }),
+            wide_source_camera(),
             zero_base_camera(),
         ] {
             let mut steps = qualified();
@@ -423,8 +490,11 @@ fn preserving_reads_support_every_source_family_and_restore_without_pattern_writ
                     (0x1200, original, selected, 0x1000)
                 }
                 BulkSource::DirectQuery { .. } => panic!("direct query handled separately"),
-                BulkSource::Pattern { .. } | BulkSource::PatternZeroBase { .. } => {
-                    let wide = matches!(camera.source, BulkSource::PatternZeroBase { .. });
+                BulkSource::Pattern { .. }
+                | BulkSource::PatternWideSource { .. }
+                | BulkSource::PatternZeroBase { .. } => {
+                    let wide = !matches!(camera.source, BulkSource::Pattern { .. });
+                    let wide_scratch = matches!(camera.source, BulkSource::PatternZeroBase { .. });
                     let original = if wide {
                         words(&[0x9000, 1, 16])
                     } else {
@@ -437,7 +507,7 @@ fn preserving_reads_support_every_source_family_and_restore_without_pattern_writ
                     };
                     steps.extend(read(
                         0x1300,
-                        &if wide {
+                        &if wide_scratch {
                             words(&[0x9000, 0, 32])
                         } else {
                             words(&[0x9000, 32])
