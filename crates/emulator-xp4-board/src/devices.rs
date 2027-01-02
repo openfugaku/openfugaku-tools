@@ -2702,59 +2702,6 @@ impl Devices {
             Ok(())
         })
     }
-    /// An in-body stabilizer controller on a second serial port, sharing
-    /// `link` with the PL330 as the lens does.
-    pub fn xpp_stabilizer(
-        &mut self,
-        peer: crate::definition::XppStabilizer,
-        link: &fujimod_emulator_xpp::lens::LensLink,
-        lines: fujimod_emulator_xpp::resets::ExternalLines,
-    ) -> Result<(), String> {
-        use fujimod_emulator_xpp::lens::{LensPort, Profile, Timing, Wiring};
-        use fujimod_emulator_xpp::serial::REGISTERS;
-        let base = peer.port;
-        if self
-            .windows
-            .iter()
-            .any(|&(lo, hi, _)| base < hi && lo < base + REGISTERS)
-        {
-            return Err("Overlapping X-Processor Pro stabilizer port".into());
-        }
-        self.with_pins(
-            Driver,
-            "The stabilizer requires GPIO wiring",
-            |devices, pins| {
-                let model = LensPort::new(
-                    link,
-                    Profile {
-                        // A read session answers header 0xffff (no pages), so the
-                        // information page is never used.
-                        page: vec![0],
-                        replies: peer.replies.into_iter().collect(),
-                    },
-                    Timing {
-                        ready: peer.ready_ticks,
-                        release: peer.release_ticks,
-                        drive: peer.ready_ticks,
-                        poll: peer.poll_ticks,
-                    },
-                    Wiring {
-                        base,
-                        power: peer.power,
-                        ready: peer.ready,
-                        line: peer.line,
-                        contacts: Vec::new(),
-                    },
-                    pins,
-                    lines,
-                )?;
-                let id = devices.models.len();
-                devices.models.push(Some(Box::new(model)));
-                devices.windows.push((base, base + REGISTERS, id));
-                Ok(())
-            },
-        )
-    }
     pub fn xpp_shutter(&mut self, shutter: crate::definition::XppShutter) -> Result<(), String> {
         use fujimod_emulator_xpp::shutter::{Shutter, Timing, Wiring};
         self.with_pins(
@@ -2826,6 +2773,52 @@ impl Devices {
                     },
                     Timing {
                         step: stepper.step_ticks,
+                    },
+                    pins,
+                    lines,
+                )?;
+                let id = devices.models.len();
+                devices.models.push(Some(Box::new(model)));
+                devices.windows.push((base, base + REGISTERS, id));
+                Ok(())
+            },
+        )
+    }
+    /// The in-body stabilizer on its serial port, sharing `link` with the
+    /// PL330.
+    pub fn xpp_stabilizer(
+        &mut self,
+        stabilizer: crate::definition::XppStabilizer,
+        link: &fujimod_emulator_xpp::stabilizer::StabilizerLink,
+        lines: fujimod_emulator_xpp::resets::ExternalLines,
+    ) -> Result<(), String> {
+        use fujimod_emulator_xpp::serial::REGISTERS;
+        use fujimod_emulator_xpp::stabilizer::{Stabilizer, Timing, Wiring};
+        let base = stabilizer.port;
+        if self
+            .windows
+            .iter()
+            .any(|&(lo, hi, _)| base < hi && lo < base + REGISTERS)
+        {
+            return Err("Overlapping X-Processor Pro stabilizer port".into());
+        }
+        self.with_pins(
+            Driver,
+            "The stabilizer requires GPIO wiring",
+            |devices, pins| {
+                let model = Stabilizer::new(
+                    link,
+                    stabilizer.replies.into_iter().collect(),
+                    Timing {
+                        ready: stabilizer.ready_ticks,
+                        release: stabilizer.release_ticks,
+                        poll: stabilizer.poll_ticks,
+                    },
+                    Wiring {
+                        base,
+                        power: stabilizer.power,
+                        ready: stabilizer.ready,
+                        line: stabilizer.line,
                     },
                     pins,
                     lines,
@@ -2928,6 +2921,18 @@ impl Devices {
                         status: c.status,
                         mask: c.mask,
                         state: c.state,
+                    })
+                    .collect(),
+            )?;
+        }
+        if !block.followers.is_empty() {
+            model = model.with_followers(
+                block
+                    .followers
+                    .iter()
+                    .map(|f| fujimod_emulator_xpp::blocks::Follower {
+                        request: f.request,
+                        status: f.status,
                     })
                     .collect(),
             )?;
@@ -3964,6 +3969,7 @@ mod graph_tests {
         use fujimod_emulator_ip::socionext::gpio::Gpio;
         use fujimod_emulator_xpp::lens::LensLink;
         use fujimod_emulator_xpp::resets::ExternalLines;
+        use fujimod_emulator_xpp::stabilizer::StabilizerLink;
 
         let mut devices = Devices::empty();
         let base = 0xfff0_c000;
@@ -4008,7 +4014,7 @@ mod graph_tests {
                     release_ticks: 5,
                     poll_ticks: 5,
                 },
-                &LensLink::new(0x2000).unwrap(),
+                &StabilizerLink::new(0x2000).unwrap(),
                 lines.clone(),
             )
             .unwrap();
@@ -4089,6 +4095,7 @@ mod graph_tests {
                 }
             }
         }
+        // The stabilizer's line (91) stays low until it receives command 0xc0.
         assert_eq!(
             edges,
             [
@@ -4098,7 +4105,6 @@ mod graph_tests {
                 (9, 91, false),
                 (12, 90, true),
                 (12, 92, true),
-                (14, 91, true),
                 (19, 92, false),
                 (25, 92, true),
                 (30, 92, false),
@@ -4243,6 +4249,7 @@ mod graph_tests {
                     job: None,
                     fixed: vec![],
                     commands: vec![],
+                    followers: vec![],
                     audio_converter: false,
                 },
                 None,

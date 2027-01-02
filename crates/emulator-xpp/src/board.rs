@@ -1,8 +1,9 @@
 //! X-Processor Pro topology on the shared native execution graph.
 //! The caller supplies checked wiring, assets, and physical contact inputs.
 use crate::{
-    adc, blocks, boot, clocks, display, dram, encoder, face, flash, h264, i2c, imaging, keys, lens,
-    power, pulse_pads, resets, sd, serial, shutter, statistics, stepper, sync, timer, touch_xt20,
+    adc, avc, blocks, boot, cadence, clocks, display, dram, encoder, face, flash, h264, i2c,
+    imaging, keys, lens, power, programmer, pulse_pads, resets, sd, serial, shutter, stabilizer,
+    statistics, stepper, sync, timer, touch_xt20, uart,
 };
 use fujimod_catalog_configuration::{RegisterJobCompletion, RunEngine};
 use fujimod_emulator::board::{
@@ -25,6 +26,10 @@ use std::{collections::BTreeMap, sync::Arc};
 /// until a codec is modeled; the words follow the register block at the same
 /// address.
 const AUDIO_SOURCE: (u64, u64) = (0xfff1_b000, 0x100);
+/// Ticks per byte of the audio block's FIFO: 48 kHz stereo in 32-bit words
+/// is 384000 bytes per second of the 48 MHz tick. Declared for every stream;
+/// the sample rate the driver programs is not decoded.
+const AUDIO_TICKS_PER_BYTE: u64 = 125;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,6 +78,15 @@ pub struct PictureDaylight {
 pub struct Node {
     pub name: String,
     pub model: Model,
+}
+/// The stabilizer's flash loader.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StabilizerLoader {
+    /// Boot-select output: bank, register and bit.
+    pub select: (usize, usize, usize),
+    pub busy_ticks: u64,
+    pub regions: Vec<stabilizer::Region>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -278,6 +292,13 @@ pub struct BlockCommand {
     pub mask: u32,
     pub state: u32,
 }
+/// The `status` (offset, mask) field reads set while the `request` field is.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockFollower {
+    pub request: (u64, u32),
+    pub status: (u64, u32),
+}
 /// Port input levels at reset, one 16-pin bitmap per port.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -389,6 +410,9 @@ pub enum Model {
         /// Commands that set a field of a status word.
         #[serde(default)]
         commands: Vec<BlockCommand>,
+        /// Status fields that follow a request field.
+        #[serde(default)]
+        followers: Vec<BlockFollower>,
     },
     Statistics {
         base: u64,
@@ -436,6 +460,11 @@ pub enum Model {
         run_ticks: u64,
     },
     H264 {
+        base: u64,
+        irq: u32,
+        run_ticks: u64,
+    },
+    Avc {
         base: u64,
         irq: u32,
         run_ticks: u64,
@@ -507,6 +536,14 @@ pub enum Model {
         /// integration value the statistics engine's zone sums follow.
         #[serde(default)]
         integration: Option<(u8, u16, u16)>,
+        /// The pair is a sensor gain code: the shutter pair, the shutter
+        /// steps of a display-synchronized frame and the offset of the frame
+        /// length word (low, high, synchronized steps, frame lines).
+        #[serde(default)]
+        shutter: Option<(u16, u16, u16, u16)>,
+        /// Timing words of a sensor that can run free of the display.
+        #[serde(default)]
+        free_running: Option<cadence::FreeRunning>,
     },
     FrameSync {
         base: u64,
@@ -515,6 +552,11 @@ pub enum Model {
         period_ticks: u64,
         #[serde(default)]
         reads_set_after_clear: bool,
+        /// The pad that carries the display's frame pulse to the sensor (GPIO
+        /// bank and pin) and the interrupt of that pulse; follows the GPIO
+        /// bank.
+        #[serde(default)]
+        display_pulse: Option<(usize, usize, u32)>,
     },
     /// X-mount lens on its serial port; follows the GPIO and reset-gate nodes.
     Lens {
@@ -528,19 +570,6 @@ pub enum Model {
         ready_ticks: u64,
         release_ticks: u64,
         drive_ticks: u64,
-        poll_ticks: u64,
-    },
-    /// In-body stabilizer controller on a second serial port. It shares the
-    /// lens's word-frame and read-session link, but has no information page
-    /// or contact levels and its ready pad belongs to another interrupt line.
-    Stabilizer {
-        port: u64,
-        replies: Vec<(u32, u16)>,
-        power: (usize, usize, usize),
-        ready: (usize, usize),
-        line: usize,
-        ready_ticks: u64,
-        release_ticks: u64,
         poll_ticks: u64,
     },
     /// LZ decompressor (no OSD plane codec, as on the XP4 board).
@@ -577,6 +606,31 @@ pub enum Model {
         positions: Vec<Vec<bool>>,
         step_ticks: u64,
         poll_ticks: u64,
+    },
+    /// In-body stabilizer on its serial port; follows the GPIO node and the
+    /// reset gates' external lines.
+    Stabilizer {
+        port: u64,
+        replies: Vec<(u32, u16)>,
+        power: (usize, usize, usize),
+        ready: (usize, usize),
+        line: usize,
+        ready_ticks: u64,
+        release_ticks: u64,
+        poll_ticks: u64,
+        #[serde(default)]
+        loader: Option<StabilizerLoader>,
+    },
+    /// Flash microcontroller behind a UART; follows the GPIO node.
+    SerialProgrammer {
+        port: u64,
+        irq: u32,
+        fifo: usize,
+        bit_ticks: u64,
+        reset: (usize, usize),
+        boot: (usize, usize),
+        blocks: usize,
+        reply_ticks: u64,
     },
     Flash {
         controller: u64,
@@ -908,29 +962,26 @@ pub fn build_at_epoch(
     let mut counter_inputs = None;
     // The tick timer's pulse outputs, for pads that follow them.
     let mut pulse_outputs = None;
-    // Both lens-style ports need a PL330 source for their transmit and
-    // receive registers; each port owns its own link state.
-    let lens_links = spec
-        .nodes
-        .iter()
-        .filter_map(|n| match n.model {
-            Model::Lens { port, .. } | Model::Stabilizer { port, .. } => Some(port),
-            _ => None,
-        })
-        .map(|port| Ok((port, lens::LensLink::new(port)?)))
-        .collect::<Result<BTreeMap<u64, _>, String>>()?;
-    // The statistics engine follows the focus position the lens port's link
-    // carries, not the stabilizer's.
-    let lens_position = spec
+    let lens_link = spec
         .nodes
         .iter()
         .find_map(|n| match n.model {
-            Model::Lens { port, .. } => lens_links.get(&port),
+            Model::Lens { port, .. } => Some(lens::LensLink::new(port)),
             _ => None,
         })
-        .map(|link| link.position.clone());
-    // The audio block's words are also a read-only PL330 source, so the movie
-    // channel's DMALDP from 0xfff1b020 reads zeros instead of refusing.
+        .transpose()?;
+    let stabilizer_link = spec
+        .nodes
+        .iter()
+        .find_map(|n| match n.model {
+            Model::Stabilizer { port, .. } => Some(stabilizer::StabilizerLink::new(port)),
+            _ => None,
+        })
+        .transpose()?;
+    // The statistics engine follows the focus position the lens carries.
+    let lens_position = lens_link.as_ref().map(|link| link.position.clone());
+    // The audio block's words are also a PL330 source, so the movie channel's
+    // DMALDP from 0xfff1b020 reads zeros at the sample rate.
     let audio_words = spec
         .nodes
         .iter()
@@ -989,6 +1040,24 @@ pub fn build_at_epoch(
             zone_source = Some((image.width, image.height, hex(&image.rgb)?, radiance));
         }
     }
+    // The frames of a sensor that can run free of the display, or miss some of
+    // its pulses.
+    let cadence = if spec.nodes.iter().any(|n| {
+        matches!(
+            n.model,
+            Model::ImagingControl {
+                free_running: Some(_),
+                ..
+            } | Model::FrameSync {
+                display_pulse: Some(_),
+                ..
+            }
+        )
+    }) {
+        cadence::Cadence::shared()
+    } else {
+        cadence::Cadence::default()
+    };
     // The imaging chip's integration value, shared with the statistics engine.
     let integration_value =
         std::sync::Arc::new(std::sync::atomic::AtomicU32::new(statistics::UNPUBLISHED));
@@ -997,6 +1066,15 @@ pub fn build_at_epoch(
             n.model,
             Model::ImagingControl {
                 integration: Some(_),
+                ..
+            }
+        )
+    });
+    let shutter_declared = spec.nodes.iter().any(|n| {
+        matches!(
+            n.model,
+            Model::ImagingControl {
+                shutter: Some(_),
                 ..
             }
         )
@@ -1271,6 +1349,7 @@ pub fn build_at_epoch(
                 live_view_image,
                 fixed,
                 commands,
+                followers,
             } => {
                 let frames = frames.map(|f| blocks::Frames {
                     start: f.start,
@@ -1278,7 +1357,8 @@ pub fn build_at_epoch(
                     irq: f.irq,
                     period: f.period_ticks,
                 });
-                let mut model = blocks::Block::new(base, size, idle, frames)?;
+                let mut model =
+                    blocks::Block::new(base, size, idle, frames)?.with_cadence(cadence.clone());
                 if base == AUDIO_SOURCE.0
                     && let Some(words) = &audio_words
                 {
@@ -1383,6 +1463,7 @@ pub fn build_at_epoch(
                                     model = model.with_film_exposure(statistics::Exposure {
                                         value: integration_value.clone(),
                                         reference,
+                                        shutter: shutter_declared,
                                     })?;
                                 }
                                 model = model.with_film_scene_light(statistics::SceneLight {
@@ -1438,6 +1519,17 @@ pub fn build_at_epoch(
                             .collect(),
                     )?;
                 }
+                if !followers.is_empty() {
+                    model = model.with_followers(
+                        followers
+                            .into_iter()
+                            .map(|f| blocks::Follower {
+                                request: f.request,
+                                status: f.status,
+                            })
+                            .collect(),
+                    )?;
+                }
                 devices.register(base, model.window(), Box::new(model))?
             }
             Model::Statistics {
@@ -1449,7 +1541,8 @@ pub fn build_at_epoch(
                 buffer_light_words,
                 exposure_reference,
             } => {
-                let mut model = statistics::Engine::new(base, irq, period_ticks)?;
+                let mut model =
+                    statistics::Engine::new(base, irq, period_ticks)?.with_cadence(cadence.clone());
                 if ring_prime {
                     model.position = lens_position.clone();
                 }
@@ -1479,6 +1572,7 @@ pub fn build_at_epoch(
                     model = model.with_exposure(statistics::Exposure {
                         value: integration_value.clone(),
                         reference,
+                        shutter: shutter_declared,
                     })?;
                 }
                 for (output, words) in buffers {
@@ -1544,6 +1638,15 @@ pub fn build_at_epoch(
                 base,
                 h264::WINDOW,
                 Box::new(h264::Encoder::new(base, irq, run_ticks)?),
+            )?,
+            Model::Avc {
+                base,
+                irq,
+                run_ticks,
+            } => devices.register(
+                base,
+                avc::WINDOW,
+                Box::new(avc::Avc::new(base, irq, run_ticks)?),
             )?,
             Model::Hdmi { base } => devices.register(
                 base,
@@ -1677,6 +1780,8 @@ pub fn build_at_epoch(
                 sensor_image,
                 write_log,
                 integration,
+                shutter,
+                free_running,
             } => {
                 let end = base + imaging::WINDOW;
                 let windows = match hole {
@@ -1720,12 +1825,27 @@ pub fn build_at_epoch(
                             )?,
                             None => control,
                         };
+                        let control = control.with_cadence(cadence.clone());
+                        let control = match free_running {
+                            Some(free) => control.with_free_running(free, cadence.clone())?,
+                            None => control,
+                        };
                         let control = match integration {
                             Some((select, low, high)) => {
                                 control.with_integration(imaging::Integration {
                                     select,
                                     low,
                                     high,
+                                    sensor: shutter.map(
+                                        |(low, high, synchronized_steps, frame_lines)| {
+                                            imaging::SensorShutter {
+                                                low,
+                                                high,
+                                                synchronized_steps,
+                                                frame_lines,
+                                            }
+                                        },
+                                    ),
                                     value: integration_value.clone(),
                                 })?
                             }
@@ -1745,6 +1865,7 @@ pub fn build_at_epoch(
                 frame_lines,
                 period_ticks,
                 reads_set_after_clear,
+                display_pulse,
             } => devices.register_windows(
                 vec![
                     Mapping {
@@ -1756,10 +1877,21 @@ pub fn build_at_epoch(
                         size: sync::INTERRUPT_WINDOW,
                     },
                 ],
-                Box::new(
-                    sync::Generator::new(base, interrupts, frame_lines, period_ticks)?
-                        .with_reads_set_after_clear(reads_set_after_clear),
-                ),
+                Box::new({
+                    let sync = sync::Generator::new(base, interrupts, frame_lines, period_ticks)?
+                        .with_cadence(cadence.clone())
+                        .with_reads_set_after_clear(reads_set_after_clear);
+                    match display_pulse {
+                        Some((bank, pin, irq)) => {
+                            let pins = pins
+                                .clone()
+                                .ok_or("the display frame pulse follows the GPIO bank")?;
+                            cadence.hold_with(cadence::FramePad::new(pins, bank, pin)?)?;
+                            sync.with_display_line(irq)?
+                        }
+                        None => sync,
+                    }
+                }),
             )?,
             Model::Lens {
                 port,
@@ -1776,7 +1908,7 @@ pub fn build_at_epoch(
             } => {
                 let (_, lines) = gates.as_ref().ok_or("The lens follows the reset gates")?;
                 let model = lens::LensPort::new(
-                    lens_links.get(&port).ok_or("Missing lens link")?,
+                    lens_link.as_ref().ok_or("Missing lens link")?,
                     lens::Profile {
                         page,
                         replies: replies.into_iter().collect(),
@@ -1795,45 +1927,6 @@ pub fn build_at_epoch(
                         contacts,
                     },
                     pins.clone().ok_or("The lens follows the GPIO bank")?,
-                    lines.clone(),
-                )?;
-                devices.register(port, serial::REGISTERS, Box::new(model))?
-            }
-            Model::Stabilizer {
-                port,
-                replies,
-                power,
-                ready,
-                line,
-                ready_ticks,
-                release_ticks,
-                poll_ticks,
-            } => {
-                let (_, lines) = gates
-                    .as_ref()
-                    .ok_or("The stabilizer follows the reset gates")?;
-                let model = lens::LensPort::new(
-                    lens_links.get(&port).ok_or("Missing stabilizer link")?,
-                    lens::Profile {
-                        // A read session answers header 0xffff (no pages), so
-                        // the information page is never used.
-                        page: vec![0],
-                        replies: replies.into_iter().collect(),
-                    },
-                    lens::Timing {
-                        ready: ready_ticks,
-                        release: release_ticks,
-                        drive: ready_ticks,
-                        poll: poll_ticks,
-                    },
-                    lens::Wiring {
-                        base: port,
-                        power,
-                        ready,
-                        line,
-                        contacts: Vec::new(),
-                    },
-                    pins.clone().ok_or("The stabilizer follows the GPIO bank")?,
                     lines.clone(),
                 )?;
                 devices.register(port, serial::REGISTERS, Box::new(model))?
@@ -1953,11 +2046,14 @@ pub fn build_at_epoch(
             Model::Renderer { base, irq } => devices.register(
                 base,
                 0x3000,
-                Box::new(fujimod_emulator_ip_dmp::smaph::Renderer::new(
-                    base,
-                    irq,
-                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesRgba8Words,
-                )?),
+                Box::new(
+                    fujimod_emulator_ip_dmp::smaph::Renderer::new(
+                        base,
+                        irq,
+                        fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesRgba8Words,
+                    )?
+                    .ticking(cadence::TICKS_PER_SECOND)?,
+                ),
             )?,
             Model::Shutter {
                 mode,
@@ -1981,6 +2077,77 @@ pub fn build_at_epoch(
                 positions,
                 pins.clone().ok_or("The shutter follows the GPIO bank")?,
             )?)),
+            Model::Stabilizer {
+                port,
+                replies,
+                power,
+                ready,
+                line,
+                ready_ticks,
+                release_ticks,
+                poll_ticks,
+                loader,
+            } => {
+                let (_, lines) = gates
+                    .as_ref()
+                    .ok_or("The stabilizer follows the reset gates")?;
+                let mut model = stabilizer::Stabilizer::new(
+                    stabilizer_link.as_ref().ok_or("Missing stabilizer link")?,
+                    replies.into_iter().collect(),
+                    stabilizer::Timing {
+                        ready: ready_ticks,
+                        release: release_ticks,
+                        poll: poll_ticks,
+                    },
+                    stabilizer::Wiring {
+                        base: port,
+                        power,
+                        ready,
+                        line,
+                    },
+                    pins.clone().ok_or("The stabilizer follows the GPIO bank")?,
+                    lines.clone(),
+                )?;
+                if let Some(loader) = loader {
+                    model = model.with_loader(stabilizer::Loader {
+                        select: loader.select,
+                        busy: loader.busy_ticks,
+                        regions: loader.regions,
+                    })?;
+                }
+                devices.register(port, serial::REGISTERS, Box::new(model))?
+            }
+            Model::SerialProgrammer {
+                port,
+                irq,
+                fifo,
+                bit_ticks,
+                reset,
+                boot,
+                blocks,
+                reply_ticks,
+            } => {
+                let peer = programmer::Programmer::connect(
+                    pins.as_ref()
+                        .ok_or("The serial programmer follows the GPIO bank")?,
+                    programmer::Options {
+                        wiring: programmer::Wiring { reset, boot },
+                        blocks,
+                        reply_ticks,
+                    },
+                )?;
+                let options = uart::Options {
+                    base: port,
+                    irq,
+                    fifo,
+                    bit_ticks,
+                };
+                devices.register(
+                    port,
+                    uart::WINDOW,
+                    Box::new(uart::Uart::new(options, peer)?),
+                )?
+            }
             Model::Flash {
                 controller,
                 aperture,
@@ -2041,15 +2208,23 @@ pub fn build_at_epoch(
                 )?;
                 let mut sources: Vec<Arc<dyn pl330::Source>> = vec![Arc::new(Source(source))];
                 if let Some(words) = &audio_words {
-                    sources.push(Arc::new(blocks::SourceWindow::new_writable(
-                        AUDIO_SOURCE.0,
-                        AUDIO_SOURCE.1,
-                        words.clone(),
-                    )?));
+                    sources.push(Arc::new(
+                        blocks::SourceWindow::new_writable(
+                            AUDIO_SOURCE.0,
+                            AUDIO_SOURCE.1,
+                            words.clone(),
+                        )?
+                        .paced(AUDIO_TICKS_PER_BYTE)?,
+                    ));
                 }
                 sources.extend(
-                    lens_links
-                        .values()
+                    lens_link
+                        .iter()
+                        .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
+                );
+                sources.extend(
+                    stabilizer_link
+                        .iter()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
                 let capture_node = if let Some(declared) = &capture {
@@ -2303,8 +2478,16 @@ mod tests {
         ];
         built.board.write_physical(0x100, &program).unwrap();
         built.board.write_physical(0x200, &stub).unwrap();
-        built.board.run_until(40, 1).unwrap();
+        // The four words arrive at the audio rate, not the bus's.
         let mut bytes = [0xff; 16];
+        built.board.write_physical(0x4000, &bytes).unwrap();
+        built.board.run_until(1000, 1).unwrap();
+        built.board.read_physical(0x4000, &mut bytes).unwrap();
+        assert_eq!(bytes, [0xff; 16]);
+        built
+            .board
+            .run_until(16 * AUDIO_TICKS_PER_BYTE + 100, 1)
+            .unwrap();
         built.board.read_physical(0x4000, &mut bytes).unwrap();
         assert_eq!(bytes[..4], 0x1122_3344_u32.to_le_bytes());
         assert_eq!(bytes[4..], [0; 12]);

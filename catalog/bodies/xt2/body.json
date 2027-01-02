@@ -256,11 +256,17 @@
           }
         ],
         "exposure": {
-          "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Section 6 0x17f67f4 builds the register-bus block 0x1a36c40 that 0xc35254 sends with frame count 8 (0x16b76fc): in REC eight writes to select 4, registers 0x1d..0x24, the u16 value repeated four times as low/high byte pairs (0x1d low, 0x1e high). The camera holds 3936 with the lens cap on and 3316/3207 in two lit live-view dumps. Use 3207 as a lit reference. Declared approximation: treat the word as reciprocal gain. In a constant emulated scene the firmware steps through 591, 1023, 1421, 1767; successive distances from 4096 differ by about one fifth of a stop. Zero gives minimum gain.",
+          "basis": "Reference borrowed from xt20-211, not measured on an X-T2. Eight gain bytes go to select 4, registers 0x1d..0x24, as on the X-T20. Section 6 0x186d814 converts each exposure to a shutter pair (registers 7 and 8: 1/16 of the frame length less the exposure) beside the gain code. Every gain code lies on a 1/100-stop step of 4096 / (4096 - code). Live view writes 0x3fac to the frame length word (+0x1dc) and computes with 14431 units of 1/16 step, so its frame is taken to follow the display: 902 steps. The reference, 7771, is a declared discovery input: about 105 steps at gain code 3207, the code of a lit live-view dump whose shutter was not recorded (X-T20).",
           "select": 4,
           "low": 29,
           "high": 30,
-          "reference": 3207
+          "reference": 7771,
+          "sensor": {
+            "low": 7,
+            "high": 8,
+            "synchronized_steps": 902,
+            "frame_lines": 476
+          }
         }
       },
       "live_view_image": {
@@ -777,8 +783,13 @@
         "poll_ticks": 48000
       },
       "imaging_frames": {
-        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Measured: the imaging frame period of X-T20 2.11 in REC live view is 880000 ticks (18.333 ms). The count at 0x1c51068 advances once per frame sync frame (on the XP4 board it follows the frame sync period alone), and the statistics engine paces the live-view markers: one 0x02010400 per four statistics completions. In the camera's marker logs (evf-2026-10-22, lens-2026-10-29 and the REC and menu captures of 2026-10-29) the base 0x02010400 spacing is 73.33 ms (medians 73.325 to 73.345 ms over 300 to 1100 gaps), and between RAM captures of one boot the count at 0x1c51068 advances 4.01 and 4.02 per marker, so the frames themselves last 18.333 ms (4 x 880000 ticks = 73.33 ms). The camera also runs phases of 3 and 6 times the base period (220.0 ms and 440.0 ms between markers, the count still advancing 4 per marker); what selects them is not modeled. The display frame interrupts keep their own period.",
-        "period_ticks": 880000
+        "basis": "Derived, not measured on an X-T2: X-T2 4.41 (0x186b30c) computes its live-view shutter from a frame of 14431 exposure units, where X-T20 2.11 computes from 15856 for a frame measured at 18.333 ms (880000 ticks). The same unit gives 16.686 ms, taken as 59.94 frames/s. The count that advances once per imaging frame and the statistics engine follow this period, as on the X-T20. The display frame interrupts keep their own period. Display pulse: at each sensor frame 0x184affc computes the display frames to skip and 0x1872f18 switches pad 7 (bank 4 pin 5) to a high output; the handler of interrupt 101 counts them (0x184fd48) and gives the pad back to the display (0x1872f4c). The shutter code for a slowed frame counts from 6 x 902 steps, so the sensor exposes through the withheld pulses.",
+        "period_ticks": 800800,
+        "display_pulse": {
+          "bank": 4,
+          "pin": 5,
+          "irq_route": 101
+        }
       },
       "sub_cpu": {
         "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared discovery input. Segment 5 reaches the sub-CPU through 16-bit words on serial port 2 (0xc6fb10, 0xc6fbb4; register table 0xed6a0c): bits 14..8 name the register, bit 15 writes the low byte, and the word read back from +0x60 (0xc4b964) carries the register value. Register 0x60 is the power-on cause; 0x10 is the normal start the camera reported (loader handoff word power_on_cause). Registers 0x50-0x5f hold the 16-byte settings header that 0xcdd670 validates; a selected user profile places its header there (profile_header); otherwise they read zero, so the firmware loads its defaults and writes the stock header back. Unlisted registers read zero; the register file is not measured beyond these reads.",

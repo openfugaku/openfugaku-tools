@@ -1,0 +1,19 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "avc-codec",
+  "base": 4294754304,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 137
+    }
+  ],
+  "device": {
+    "model": "avc_codec",
+    "run_ticks": 400000,
+    "basis": "H.264 codec at 0xfffcc000 with the movie writer's bitstream banks. X-H1 2.15 drives it at 0x1796048..0x1799550 and registers source 0x3e for the handler 0x179607c at 0x1797ba0; X-T20 2.11 has the same library at 0x1555xxx. Row 0x3e of the source table (X-H1 0x113d8ec) is GIC line 0x89 (137). run_ticks is assumed: half of one 60 Hz picture in 48 MHz ticks, so that a picture is ready before the next one starts. The encoding time is not measured."
+  }
+}

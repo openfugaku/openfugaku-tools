@@ -112,3 +112,37 @@ fn equal_shape_copy_rotates_or_keeps_rgba8_words_as_the_processor_selects() {
         [0x23, 0x41]
     );
 }
+
+/// The same clear takes the same time on a board whatever its tick, rounded up.
+#[test]
+fn a_job_takes_the_same_time_on_boards_with_different_ticks() {
+    use fujimod_emulator_devices::test_host::{TestHost, write};
+    let ticks = |rate: Option<u64>| {
+        let mut renderer = Renderer::new(0xff93c000, 92, PixmapReadback::RotatesChannels).unwrap();
+        if let Some(rate) = rate {
+            renderer = renderer.ticking(rate).unwrap();
+        }
+        let mut host = TestHost::new();
+        for (offset, value) in [
+            (0x10, 0x1000),
+            (0x14, 0x2000),
+            (0x18, 0),
+            (0x1c, 0x0f00_0201),
+        ] {
+            write(&mut renderer, &mut host, 0xff93c000 + offset, value);
+        }
+        let deadline = renderer.state.lock().unwrap().deadline;
+        deadline.unwrap()
+    };
+    let nanoseconds = 1000 + 5 * 0x1000;
+    assert_eq!(ticks(None), nanoseconds);
+    assert_eq!(ticks(Some(48_000_000)), (nanoseconds * 48).div_ceil(1000));
+}
+
+#[test]
+fn a_renderer_refuses_a_tick_rate_it_cannot_count() {
+    for rate in [0, 1_000_000_001] {
+        let renderer = Renderer::new(0xff93c000, 92, PixmapReadback::RotatesChannels).unwrap();
+        assert!(renderer.ticking(rate).is_err());
+    }
+}

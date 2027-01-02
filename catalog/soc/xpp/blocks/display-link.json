@@ -1,0 +1,30 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "display-link",
+  "base": 4294340608,
+  "size": 4096,
+  "kind": "address-window",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [
+      {
+        "mask": 1,
+        "offset": 0
+      }
+    ],
+    "followers": [
+      {
+        "request": {
+          "mask": 268435456,
+          "offset": 16
+        },
+        "status": {
+          "mask": 16777216,
+          "offset": 16
+        }
+      }
+    ],
+    "basis": "Serial link that carries a display output to a panel, from its only driver in X-H1 2.15. The start 0xcfc378 returns busy when +0x04 bit 0 reads set; otherwise it writes 0 to +0x00 and polls it until bit 0 reads set (0xcfc454), writes the mode words +0x08, +0x0c, +0x10 and +0x14, sets +0x10 bit 28, polls +0x10 until bit 24 reads set (0xcfc668), sets the lane bits 4-8 and bit 9 of +0x08 and writes +0x04 bit 0. The stop 0xcfc710 clears +0x04 bit 0, the +0x08 lane bits and +0x10 bit 28 and polls until bit 24 reads clear. The driver connects no interrupt and passes no buffer address. +0x00 bit 0 always reads set and +0x10 bit 24 follows bit 28 at once; the real delays are not measured, the lane and rate fields are stored without effect, and the panel behind the link is not modeled. Other X-Processor Pro firmwares have not been seen to use this block."
+  }
+}

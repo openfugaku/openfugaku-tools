@@ -281,6 +281,9 @@ pub enum BlockDevice {
         /// Command writes that set a status field.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<crate::profiles::RegisterBlockCommand>,
+        /// Status fields that read set while a request field is set.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        followers: Vec<crate::profiles::RegisterBlockFollower>,
         /// Frame law, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frames: Option<BlockRegisterBlockFrames>,
@@ -486,6 +489,13 @@ pub enum BlockDevice {
     /// X-Processor Pro H.264 encoder.
     H264Encoder {
         /// Ticks for one run.
+        run_ticks: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// X-Processor Pro H.264 codec with bitstream banks.
+    AvcCodec {
+        /// Ticks for one picture.
         run_ticks: u64,
         /// Declared basis.
         basis: String,
@@ -1137,6 +1147,7 @@ impl BlockDevice {
                         | BlockDevice::Xp5ImagingStatistics { .. }
                         | BlockDevice::FrameSync { .. }
                         | BlockDevice::H264Encoder { .. }
+                        | BlockDevice::AvcCodec { .. }
                         | BlockDevice::StillEngine { .. }
                         | BlockDevice::FilterEngine { .. }
                         | BlockDevice::KbEngine { .. }

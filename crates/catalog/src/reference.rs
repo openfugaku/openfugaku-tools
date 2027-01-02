@@ -539,6 +539,7 @@ impl Soc {
                     | crate::soc::BlockDevice::I2c { .. }
                     | crate::soc::BlockDevice::XppSd { .. }
                     | crate::soc::BlockDevice::H264Encoder { .. }
+                    | crate::soc::BlockDevice::AvcCodec { .. }
                     | crate::soc::BlockDevice::Xp5Timer { .. }
                     | crate::soc::BlockDevice::Xp5TimerExtended { .. }
                     | crate::soc::BlockDevice::SerialFlashAperture { .. }

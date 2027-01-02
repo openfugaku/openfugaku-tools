@@ -12,13 +12,11 @@
 //! transmit channel's store has landed, the frame completes when it lands.
 //! Other port registers behave as the [`DiscoveryPort`].
 //!
-//! Word frames are four bytes, most significant first: bit 0 error, bits
-//! 1-5 the 5-bit sum of the fields at bits 7, 12, 17, 22 and 27 plus bit 6,
-//! bits 6-14 the command, bit 15 the acknowledge flag, bits 16-31 data. A
-//! transaction is a message frame, where the body sends a command and the
-//! lens the reply to the body's previous command, then an acknowledge frame,
-//! where each side sends `0x08008000 | sequence << 24 | command << 6` of the
-//! message it received (the sequence counts the sender's messages). The
+//! Word frames are those of [`crate::xlink`]. A transaction is a message
+//! frame, where the body sends a command and the lens the reply to the
+//! body's previous command, then an acknowledge frame, where each side sends
+//! `0x08008000 | sequence << 24 | command << 6` of the message it received
+//! (the sequence counts the sender's messages). The
 //! reply to command 0x14 (read) or 0x15 (write) starts bulk transfers of a
 //! page of the size command 0x18 sets (2^n bytes, data bits 11-14) plus
 //! three bytes: a read sends a 2-byte header (0 = page follows, 0xffff = no
@@ -64,6 +62,7 @@
 //! the power output once per declared poll period.
 use crate::resets::ExternalLines;
 use crate::serial::DiscoveryPort;
+use crate::xlink::{ACK, command, is_message, seal};
 use fujimod_emulator_devices::capability::LensApertureRing;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_ip::socionext::gpio::SharedPins;
@@ -80,7 +79,6 @@ const ENABLE: u64 = 0x08;
 const TRANSFER: u64 = 0x4c;
 const TRANSMIT: u64 = 0x60;
 const RECEIVE: u64 = 0x64;
-const ACK: u32 = 0x0800_8000;
 const READ_SESSION: u32 = 0x14;
 const WRITE_SESSION: u32 = 0x15;
 const PAGE_SIZE: u32 = 0x18;
@@ -105,24 +103,6 @@ const IRIS_DRIVE: u32 = 0x62;
 const MOVES: [u32; 5] = [0x40, FOCUS_DRIVE, IRIS_DRIVE, 0xa9, 0xa0];
 /// Focus units one nominal drive covers.
 const FOCUS_PER_DRIVE: u64 = 288;
-
-fn checksum(word: u32) -> u32 {
-    ([7, 12, 17, 22, 27]
-        .iter()
-        .map(|lo| word >> lo & 0x1f)
-        .sum::<u32>()
-        + (word >> 6 & 1))
-        & 0x1f
-}
-fn seal(word: u32) -> u32 {
-    word & !0x3f | checksum(word) << 1
-}
-fn command(word: u32) -> u32 {
-    (word & 0x7fff) >> 6
-}
-fn is_message(word: u32) -> bool {
-    word != 0 && word & 0x8000 == 0
-}
 
 /// What the lens answers: its information page and command replies.
 #[derive(Clone, Debug)]

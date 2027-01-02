@@ -2,9 +2,11 @@
 //! address, so they are separate implementations selected by the SoC record.
 //! Addresses and IRQ routing are explicit SoC inputs, never software-derived.
 pub mod adc;
+pub mod avc;
 pub mod blocks;
 pub mod board;
 pub mod boot;
+pub mod cadence;
 pub mod capture;
 #[cfg(test)]
 mod checkpoint_tests;
@@ -22,13 +24,17 @@ pub mod keys;
 pub mod lens;
 pub mod picture;
 pub mod power;
+pub mod programmer;
 pub mod pulse_pads;
 pub mod resets;
 pub mod sd;
 pub mod serial;
 pub mod shutter;
+pub mod stabilizer;
 pub mod statistics;
 pub mod stepper;
 pub mod sync;
 pub mod timer;
 pub mod touch_xt20;
+pub mod uart;
+pub mod xlink;

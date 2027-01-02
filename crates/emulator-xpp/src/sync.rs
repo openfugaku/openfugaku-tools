@@ -18,12 +18,20 @@
 //! while its status and enable bits are both set; writing 1 to a status bit
 //! clears it (0xc359b4, called by the handlers 0xd09958 and 0xd099ec). All
 //! sources start on the same frame tick; the phase between them is not known.
-//! What the timing words select and the frame rate they give are not modeled.
+//! What this unit's own timing words select is not modeled; a free-running
+//! sensor's frame rate comes from the imaging control page ([`crate::cadence`]).
 //!
 //! GFX 50R 3.11 0xc8a530 clears bit 0 and 0x1a15668 reads it about eleven
 //! times; if it is still clear, leaving SETUP for REC starts over (0x1b57db4).
 //! The camera reaches REC, so its bit 0 reads set again at once. A body may
 //! declare that; FF80 reads of 0xfff38000 hang, so it is not measured.
+//!
+//! The display's own frame pulse drives another interrupt (101, edge) without
+//! the status and enable words: X-T2 4.41 connects it (0x184fdbc) with only
+//! bits 0 and 8 enabled, and its handler 0x184fd8c acknowledges nothing. It
+//! keeps running while the pulse is withheld from the sensor
+//! ([`crate::cadence`]); the frame sources then latch nothing.
+use crate::cadence::{Cadence, Frames};
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +60,9 @@ struct State {
     /// Tick at which a cleared frame flag sets again.
     settle: Option<u64>,
     lines: [bool; 3],
+    /// The sensor frames this unit's cadence counted.
+    #[serde(default)]
+    frames: Frames,
 }
 pub struct Generator {
     base: u64,
@@ -59,6 +70,9 @@ pub struct Generator {
     /// Line of each source that frames latch.
     frame_lines: Vec<(usize, u32)>,
     period: u64,
+    cadence: Cadence,
+    /// Edge interrupt of the display's frame pulse.
+    display_line: Option<u32>,
     /// Bit 0 reads set again at once after a write clears it.
     reads_set_after_clear: bool,
     state: State,
@@ -88,6 +102,8 @@ impl Generator {
             interrupts,
             frame_lines,
             period,
+            cadence: Cadence::default(),
+            display_line: None,
             reads_set_after_clear: false,
             state: State {
                 next: period,
@@ -99,6 +115,19 @@ impl Generator {
     pub fn with_reads_set_after_clear(mut self, on: bool) -> Self {
         self.reads_set_after_clear = on;
         self
+    }
+    /// Follow a free-running sensor's frames.
+    pub fn with_cadence(mut self, cadence: Cadence) -> Self {
+        self.cadence = cadence;
+        self
+    }
+    /// Pulse `irq` on every display frame, whether or not the sensor gets it.
+    pub fn with_display_line(mut self, irq: u32) -> Result<Self, String> {
+        if !(32..512).contains(&irq) || self.frame_lines.iter().any(|(_, line)| *line == irq) {
+            return Err("Invalid display frame interrupt".into());
+        }
+        self.display_line = Some(irq);
+        Ok(self)
     }
     fn update_lines(&mut self, cx: &mut Cx<'_>) {
         for &(source, irq) in &self.frame_lines {
@@ -173,14 +202,17 @@ impl Device for Generator {
             return;
         }
         *self.state.words.entry(0).or_default() |= FRAME;
-        for &(source, _) in &self.frame_lines {
-            self.state.status |= SOURCES[source];
+        if let Some(irq) = self.display_line {
+            cx.pulse_irq(irq);
         }
-        let frames = (cx.now() - next) / self.period + 1;
-        match frames
-            .checked_mul(self.period)
-            .and_then(|step| next.checked_add(step))
-        {
+        if !self.cadence.held() {
+            self.cadence.frame(self.period, cx.now());
+            for &(source, _) in &self.frame_lines {
+                self.state.status |= SOURCES[source];
+            }
+        }
+        self.state.frames = self.cadence.frames();
+        match self.cadence.after(self.period, cx.now()) {
             Some(at) => self.state.next = at,
             None => cx.fail("Frame sync deadline overflow"),
         }
@@ -199,6 +231,7 @@ impl Device for Generator {
     fn restore(&mut self, value: &Value) -> Result<(), String> {
         let state: State = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
         self.check(&state)?;
+        self.cadence.restore_frames(state.frames);
         self.state = state;
         Ok(())
     }
@@ -206,8 +239,7 @@ impl Device for Generator {
 }
 impl Generator {
     fn check(&self, state: &State) -> Result<(), String> {
-        if state.next == 0
-            || !state.next.is_multiple_of(self.period)
+        if !self.cadence.holds(self.period, state.next)
             || state.words.keys().any(|o| o & 3 != 0 || *o > LAST_WORD)
             || (0..SOURCES.len()).any(|source| {
                 state.lines[source] && !self.frame_lines.iter().any(|(s, _)| *s == source)
@@ -256,6 +288,51 @@ mod tests {
         let mut cx = h.cx();
         sync.read(&mut cx, BASE + 0x5c, 4);
         assert!(cx.is_unmodeled());
+    }
+
+    #[test]
+    fn a_withheld_pulse_latches_no_source_and_still_raises_the_display_interrupt() {
+        use crate::cadence::FramePad;
+        use fujimod_emulator_ip::socionext::gpio::{Gpio, Pins};
+        const GPIO: u64 = 0xfff0_c000;
+        let sync = || Generator::new(BASE, INTERRUPTS, vec![(1, 100)], 1000).unwrap();
+        assert!(sync().with_display_line(100).is_err());
+        let pins = Pins::new([0; 16]);
+        let mut gpio = Gpio::new(GPIO, pins.clone()).unwrap();
+        let cadence = Cadence::shared();
+        cadence
+            .hold_with(FramePad::new(pins, 4, 5).unwrap())
+            .unwrap();
+        let mut sync = sync()
+            .with_cadence(cadence.clone())
+            .with_display_line(101)
+            .unwrap();
+        let mut h = TestHost::new();
+        let status = |sync: &mut Generator, h: &mut TestHost| {
+            let latched = read(sync, h, INTERRUPTS + 4);
+            write(sync, h, INTERRUPTS + 4, 0x100);
+            latched
+        };
+        advance(&mut sync, &mut h, 1000);
+        assert_eq!(status(&mut sync, &mut h), 0x100);
+        write(&mut gpio, &mut h, GPIO + 0x100, 0x0020_0020);
+        advance(&mut sync, &mut h, 2000);
+        h.levels.clear();
+        advance(&mut sync, &mut h, 3000);
+        assert_eq!(status(&mut sync, &mut h), 0);
+        // The display's pulse left its line low again.
+        assert_eq!(h.levels.get(&(0, 101)), Some(&false));
+        assert_eq!(h.levels.get(&(0, 100)), None);
+        write(&mut gpio, &mut h, GPIO + 0x100, 0x0020_0000);
+        advance(&mut sync, &mut h, 4000);
+        assert_eq!(status(&mut sync, &mut h), 0x100);
+        assert_eq!(sync.next_deadline(0), Some(5000));
+        // The frames it counted travel with its checkpoint.
+        let (saved, counted) = (sync.save(), cadence.frames());
+        advance(&mut sync, &mut h, 5000);
+        assert_ne!(cadence.frames(), counted);
+        sync.restore(&saved).unwrap();
+        assert_eq!(cadence.frames(), counted);
     }
 
     #[test]

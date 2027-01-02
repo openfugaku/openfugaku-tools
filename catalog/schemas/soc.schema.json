@@ -1038,6 +1038,13 @@
               },
               "type": "array"
             },
+            "followers": {
+              "description": "Status fields that read set while a request field is set.",
+              "items": {
+                "$ref": "#/$defs/HardwareRegisterBlockFollower"
+              },
+              "type": "array"
+            },
             "frames": {
               "anyOf": [
                 {
@@ -1764,6 +1771,32 @@
             },
             "run_ticks": {
               "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-Processor Pro H.264 codec with bitstream banks.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "avc_codec",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one picture.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -4267,6 +4300,25 @@
         "status",
         "value",
         "word"
+      ],
+      "type": "object"
+    },
+    "HardwareRegisterBlockFollower": {
+      "additionalProperties": false,
+      "description": "Follower law of a register block: the `status` field reads set exactly\nwhile every bit of the `request` field is set.",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/HardwareRegisterIdleBits",
+          "description": "Field the firmware sets and clears."
+        },
+        "status": {
+          "$ref": "#/$defs/HardwareRegisterIdleBits",
+          "description": "Field that follows it."
+        }
+      },
+      "required": [
+        "request",
+        "status"
       ],
       "type": "object"
     },

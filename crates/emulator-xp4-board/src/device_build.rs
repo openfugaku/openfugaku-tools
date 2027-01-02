@@ -50,8 +50,8 @@ pub(crate) fn build(
         xpp_battery_gauge,
         xpp_idle_serial,
         xpp_lens,
-        xpp_stabilizer,
         xpp_shutter,
+        xpp_stabilizer,
         xpp_key_lines,
         xpp_stepper,
         xpp_display_frames,
@@ -157,9 +157,9 @@ pub(crate) fn build(
         None => None,
     };
     let xpp_stabilizer_link = match &xpp_stabilizer {
-        Some(stabilizer) if xpp_storage.is_some() && xpp_reset_gates.is_some() => {
-            Some(fujimod_emulator_xpp::lens::LensLink::new(stabilizer.port)?)
-        }
+        Some(stabilizer) if xpp_storage.is_some() && xpp_reset_gates.is_some() => Some(
+            fujimod_emulator_xpp::stabilizer::StabilizerLink::new(stabilizer.port)?,
+        ),
         Some(_) => {
             return Err(
                 "The X-Processor Pro stabilizer needs its storage PL330 and reset gates".into(),
@@ -246,11 +246,14 @@ pub(crate) fn build(
         let mut devices = devices::Devices::empty();
         let windows = lens_link
             .iter()
-            .chain(xpp_stabilizer_link.iter())
             .map(|link| {
                 std::sync::Arc::new(link.clone())
                     as std::sync::Arc<dyn fujimod_emulator_ip_arm::pl330::Source>
             })
+            .chain(xpp_stabilizer_link.iter().map(|link| {
+                std::sync::Arc::new(link.clone())
+                    as std::sync::Arc<dyn fujimod_emulator_ip_arm::pl330::Source>
+            }))
             .collect();
         devices.xpp_storage(storage, image, windows)?;
         Some(devices)
@@ -322,7 +325,7 @@ pub(crate) fn build(
         sub_cpu.as_ref().map(|(port, _)| *port),
         battery_gauge.as_ref().map(|(port, _, _)| *port),
         xpp_lens.as_ref().map(|lens| lens.port),
-        xpp_stabilizer.as_ref().map(|peer| peer.port),
+        xpp_stabilizer.as_ref().map(|stabilizer| stabilizer.port),
     ];
     if xpp_idle_serial
         .iter()
@@ -507,7 +510,7 @@ pub(crate) fn build(
         if xpp_lens.as_ref().is_some_and(|lens| lens.port == base)
             || xpp_stabilizer
                 .as_ref()
-                .is_some_and(|peer| peer.port == base)
+                .is_some_and(|stabilizer| stabilizer.port == base)
         {
             continue;
         }
@@ -690,17 +693,18 @@ pub(crate) fn build(
             .get_or_insert_with(devices::Devices::empty)
             .xpp_stepper(stepper, lines)?;
     }
-    if let (Some(lens), Some(link), Some(lines)) = (xpp_lens, &lens_link, external_lines.clone()) {
-        devices
-            .get_or_insert_with(devices::Devices::empty)
-            .xpp_lens(lens, link, lines)?;
-    }
-    if let (Some(stabilizer), Some(link), Some(lines)) =
-        (xpp_stabilizer, &xpp_stabilizer_link, external_lines)
-    {
+    if let (Some(stabilizer), Some(link)) = (xpp_stabilizer, &xpp_stabilizer_link) {
+        let lines = external_lines
+            .clone()
+            .ok_or("The stabilizer requires the reset and gate controls")?;
         devices
             .get_or_insert_with(devices::Devices::empty)
             .xpp_stabilizer(stabilizer, link, lines)?;
+    }
+    if let (Some(lens), Some(link), Some(lines)) = (xpp_lens, &lens_link, external_lines) {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .xpp_lens(lens, link, lines)?;
     }
     if let Some(shutter) = xpp_shutter {
         devices

@@ -39,7 +39,12 @@
 //! bit 0 of +0x00. The unit finishes after the declared ticks: status +0x20
 //! bit 0 sets (write 1 to clear) and, when enabled, the level interrupt is
 //! high until the status is cleared. Without a declared sensor frame no
-//! sensor data is written. With [`SENSOR_PROFILE`] the unit writes, on
+//! sensor data is written. A unit paced by imaging frames reads the next
+//! frame too while bit 0 of +0x00 stays set, taking the destination
+//! programmed by then: a still driver clears the bit in its completion
+//! handler, a movie driver leaves it set and only moves +0x0c (X-H1 2.15
+//! 0x18fc7c0 does both, by capture mode). With
+//! [`SENSOR_PROFILE`] the unit writes, on
 //! completion, the programmed line count of `stride / 2` little-endian u16
 //! samples per line at the programmed destination and stride (X-T20 2.11 shot:
 //! 4072 lines, stride 0x3020 = 6160 samples, 0x147da100): the virtual scene's
@@ -60,6 +65,7 @@
 //! for it to read set again (stopped). Other words read back their last
 //! write. With a frame sync ([`crate::sync`]) on the board, the frame
 //! interrupt words +0x140/+0x144 belong to it instead.
+use crate::cadence::{Cadence, FreeRunning, Programmed};
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -192,6 +198,8 @@ pub struct Control {
     write_log: Option<Vec<FrameRecord>>,
     write_log_sequence: u64,
     integration: Option<Integration>,
+    free_running: Option<FreeRunning>,
+    cadence: Cadence,
 }
 /// A chip register pair (low and high byte of one select) published as one
 /// integration value for another device.
@@ -199,7 +207,62 @@ pub struct Integration {
     pub select: u8,
     pub low: u16,
     pub high: u16,
+    /// The pair is a sensor gain code; publish exposed lines times gain.
+    pub sensor: Option<SensorShutter>,
     pub value: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+/// Mode register of an X-Processor Pro body's image sensor. X-H1 2.15 programs
+/// 0x18 for photo live view, 0x10 for movies, 0 for a single photo and 8 for
+/// the photos of a burst. That the sensor takes the frame pulse with bits 3
+/// and 4 both set is inferred: the firmware slows live view with the pulse,
+/// and needs frames without it in the other modes.
+const SENSOR_MODE: u16 = 0;
+const SENSOR_LIVE_VIEW: u8 = 0x18;
+/// Standby bit of the same register: X-H1 2.15 sets it between the frames of
+/// its slow viewfinder picture.
+const SENSOR_STANDBY: u8 = 1;
+
+/// The shutter pair (low and high byte of the step the exposure starts at)
+/// of an image sensor and the length of its frame: the lines the control page
+/// holds at offset `frame_lines`, or the display frames between two pulses
+/// when those are shorter and the sensor does not run free of them. A frame
+/// slowed by withheld pulses is counted once for each pulse period it lasts:
+/// X-H1 2.15 (0x1a721a8) multiplies its length by that number.
+#[derive(Clone, Copy, Debug)]
+pub struct SensorShutter {
+    pub low: u16,
+    pub high: u16,
+    pub synchronized_steps: u16,
+    pub frame_lines: u16,
+}
+/// Sensor lines of one shutter step.
+const STEP_LINES: u32 = 2;
+/// Sensor lines of a frame in its control word.
+const FRAME_LINES_MASK: u32 = 0x3fff;
+/// Steps of the sensor's analog gain code: gain = 4096 / (4096 - code).
+const GAIN_STEPS: u32 = 4096;
+impl SensorShutter {
+    /// Exposed steps times gain, in sixteenths of a step. The shortest
+    /// exposure is one step; the code's upper four bits are flags.
+    pub fn exposure(
+        self,
+        frame: u32,
+        free_running: bool,
+        spans: u32,
+        start: u32,
+        code: u32,
+    ) -> u32 {
+        let spans = spans.max(1);
+        let display = u32::from(self.synchronized_steps);
+        let synchronized = display.saturating_mul(spans);
+        let lines = frame & FRAME_LINES_MASK;
+        let steps = match lines / STEP_LINES {
+            0 => synchronized,
+            free if free_running || free <= display => lines.saturating_mul(spans) / STEP_LINES,
+            free => free.min(synchronized),
+        };
+        steps.saturating_sub(start).max(1) * 16 * GAIN_STEPS / (GAIN_STEPS - (code & 0xfff))
+    }
 }
 impl Control {
     pub fn new(base: u64) -> Result<Self, String> {
@@ -222,6 +285,8 @@ impl Control {
             write_log: None,
             write_log_sequence: 0,
             integration: None,
+            free_running: None,
+            cadence: Cadence::default(),
         })
     }
     /// A sensor readout unit at a channel offset.
@@ -303,6 +368,48 @@ impl Control {
         self.daylight = Some(daylight);
         Ok(self)
     }
+    /// Time `cadence` from the words that `free` names while the sensor runs
+    /// free of the display.
+    pub fn with_free_running(
+        mut self,
+        free: FreeRunning,
+        cadence: Cadence,
+    ) -> Result<Self, String> {
+        if !free.valid(WINDOW) {
+            return Err("Invalid X-Processor Pro free-running sensor".into());
+        }
+        self.free_running = Some(free);
+        self.cadence = cadence;
+        self.publish_cadence();
+        Ok(self)
+    }
+    /// Share the programmed exposure with the units that work once per frame.
+    pub fn with_cadence(mut self, cadence: Cadence) -> Self {
+        self.cadence = cadence;
+        self
+    }
+    /// Ticks a readout takes: the declared ones, or its lines at the rate of a
+    /// free-running sensor.
+    fn readout_ticks(&self, r: Readout) -> u64 {
+        let word = |offset| self.word(offset);
+        match self.free_running {
+            Some(free) if free.period(word) != 0 => free
+                .lines_ticks(word, self.word(r.offset + READOUT_LINES).into())
+                .max(1),
+            _ => r.ticks,
+        }
+    }
+    fn publish_cadence(&self) {
+        if let Some(free) = self.free_running {
+            let live_view = self.integration.as_ref().is_some_and(|i| {
+                self.chip
+                    .get(&(i.select, SENSOR_MODE))
+                    .is_some_and(|mode| mode & SENSOR_LIVE_VIEW == SENSOR_LIVE_VIEW)
+            });
+            self.cadence
+                .set(free.period(|offset| self.word(offset)), live_view);
+        }
+    }
     /// Record every register-bus frame (diagnostic only; off by default and
     /// kept out of the checkpoint state).
     pub fn with_write_log(mut self) -> Self {
@@ -311,7 +418,15 @@ impl Control {
     }
     /// Publish the chip register pair `integration` names into its value.
     pub fn with_integration(mut self, integration: Integration) -> Result<Self, String> {
-        if integration.select > 0x1f || integration.low == integration.high {
+        if integration.select > 0x1f
+            || integration.low == integration.high
+            || integration.sensor.is_some_and(|s| {
+                s.low == s.high
+                    || !(1..=0x3fff).contains(&s.synchronized_steps)
+                    || s.frame_lines & 3 != 0
+                    || u64::from(s.frame_lines) >= WINDOW
+            })
+        {
             return Err("Invalid X-Processor Pro imaging integration pair".into());
         }
         self.integration = Some(integration);
@@ -434,6 +549,14 @@ impl Control {
                 0 if n > 0 => break,
                 WRITE => {
                     self.chip.insert(key(frame), frame[3]);
+                    if self
+                        .integration
+                        .as_ref()
+                        .is_some_and(|i| key(frame) == (i.select, SENSOR_MODE))
+                    {
+                        self.cadence
+                            .standby(frame[3] & SENSOR_STANDBY != 0, cx.now());
+                    }
                     self.log(cx, select, true, key(frame).1, frame[3]);
                 }
                 READ if self.byte_chip.contains_key(&(select, frame[1])) => {
@@ -456,19 +579,42 @@ impl Control {
                 _ => return cx.unsupported("Unrecognized imaging bus frame"),
             }
         }
+        self.publish_cadence();
         self.publish_integration();
     }
-    /// The declared integration pair as one value
-    /// ([`crate::statistics::UNPUBLISHED`] until both bytes were written),
+    /// The declared integration pair, or the exposure the gain and shutter
+    /// pairs give, as one value
+    /// ([`crate::statistics::UNPUBLISHED`] until every byte was written),
     /// shared with the statistics engine.
     fn publish_integration(&self) {
         if let Some(i) = &self.integration {
-            let byte = |register| self.chip.get(&(i.select, register)).copied();
-            let value = match (byte(i.low), byte(i.high)) {
-                (Some(low), Some(high)) => u32::from(high) << 8 | u32::from(low),
-                _ => crate::statistics::UNPUBLISHED,
+            let pair = |low, high| {
+                let byte = |register| self.chip.get(&(i.select, register)).copied();
+                Some(u32::from(byte(high)?) << 8 | u32::from(byte(low)?))
             };
-            i.value.store(value, std::sync::atomic::Ordering::Relaxed);
+            let value = match i.sensor {
+                None => pair(i.low, i.high),
+                Some(s) => pair(i.low, i.high)
+                    .zip(pair(s.low, s.high))
+                    .map(|(code, start)| {
+                        let free = self
+                            .free_running
+                            .is_some_and(|f| f.period(|offset| self.word(offset)) != 0);
+                        let frame = self.word(s.frame_lines.into());
+                        let programmed = Programmed {
+                            frame,
+                            free_running: free,
+                            start,
+                            code,
+                        };
+                        self.cadence.program(s, programmed);
+                        s.exposure(frame, free, 1, start, code)
+                    }),
+            };
+            i.value.store(
+                value.unwrap_or(crate::statistics::UNPUBLISHED),
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
     }
 }
@@ -528,10 +674,10 @@ impl Device for Control {
             }
             if offset == r.offset && value & 1 != 0 && self.readout_due.is_none() {
                 let begin = match r.frame_period {
-                    Some(period) => (cx.now() / period + 1).checked_mul(period),
+                    Some(period) => self.cadence.after(period, cx.now()),
                     None => Some(cx.now()),
                 };
-                self.readout_due = begin.and_then(|at| at.checked_add(r.ticks));
+                self.readout_due = begin.and_then(|at| at.checked_add(self.readout_ticks(r)));
                 if self.readout_due.is_none() {
                     return cx.fail("Sensor readout deadline overflow");
                 }
@@ -560,6 +706,18 @@ impl Device for Control {
         } else {
             self.words.insert(offset, value);
         }
+        self.publish_cadence();
+        if self
+            .integration
+            .as_ref()
+            .and_then(|i| i.sensor)
+            .is_some_and(|s| offset == u64::from(s.frame_lines))
+            || self
+                .free_running
+                .is_some_and(|free| offset == u64::from(free.synchronize))
+        {
+            self.publish_integration();
+        }
         if self.readout.is_some_and(|r| {
             matches!(
                 offset.checked_sub(r.offset),
@@ -571,8 +729,21 @@ impl Device for Control {
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         let Some(r) = self.readout else { return };
-        if self.readout_due.is_some_and(|at| at <= cx.now()) {
-            self.readout_due = None;
+        if let Some(at) = self.readout_due.filter(|at| *at <= cx.now()) {
+            // A paced unit reads every frame while its start bit stays set.
+            self.readout_due = match r.frame_period {
+                Some(period) if self.word(r.offset) & 1 != 0 => {
+                    let next = self
+                        .cadence
+                        .after(period, at)
+                        .and_then(|begin| begin.checked_add(self.readout_ticks(r)));
+                    if next.is_none() {
+                        return cx.fail("Sensor readout deadline overflow");
+                    }
+                    next
+                }
+                _ => None,
+            };
             if let Some(tile_phase) = self.sensor_frame {
                 self.write_frame(cx, r, tile_phase);
             }
@@ -662,6 +833,7 @@ impl Control {
         self.byte_chip = state.byte_chip.into_iter().collect();
         self.readout_due = state.readout_due;
         self.readout_status = state.readout_status;
+        self.publish_cadence();
         self.publish_integration();
         self.publish_readout_geometry();
     }
@@ -675,6 +847,63 @@ mod tests {
 
     const BASE: u64 = 0xfff39000;
 
+    #[test]
+    fn a_withheld_frame_pulse_holds_live_view_and_not_a_photo() {
+        use crate::cadence::FramePad;
+        use fujimod_emulator_ip::socionext::gpio::{Gpio, Pins};
+        const GPIO: u64 = 0xfff0_c000;
+        let pins = Pins::new([0; 16]);
+        let mut gpio = Gpio::new(GPIO, pins.clone()).unwrap();
+        let mut h = TestHost::new();
+        let cadence = Cadence::shared();
+        cadence
+            .hold_with(FramePad::new(pins, 4, 5).unwrap())
+            .unwrap();
+        write(&mut gpio, &mut h, GPIO + 0x10c, 0x0c00_0000);
+        write(&mut gpio, &mut h, GPIO + 0x100, 0x0020_0020);
+        let mut control = Control::new(BASE)
+            .unwrap()
+            .with_integration(Integration {
+                select: 4,
+                low: 0x1d,
+                high: 0x1e,
+                sensor: None,
+                value: Default::default(),
+            })
+            .unwrap()
+            .with_free_running(
+                FreeRunning {
+                    synchronize: 0x1cc,
+                    line_clocks: 0x1d4,
+                    lines: 0x1dc,
+                    hertz: 72_000_000,
+                },
+                cadence.clone(),
+            )
+            .unwrap();
+        // The frame words of X-H1 2.15 behind Q, in Full HD, for a photo and
+        // for a low-speed burst, each with the sensor mode it programs. The pad stays high.
+        for (mode, line, lines, held) in [
+            (0x18, 0x1b_029a, 0x2_070b, true),
+            (0x10, 0x1b_0294, 0x2_071c, false),
+            (0x00, 0x1b_0377, 0x2_07ed, false),
+            (0x08, 0x1b_0276, 0x2_0b29, false),
+        ] {
+            write(&mut control, &mut h, BASE + 0x1d4, line);
+            write(&mut control, &mut h, BASE + 0x1dc, lines);
+            h.ram_write(0x1000, &[WRITE, 0, 0, mode]).unwrap();
+            for (offset, value) in [
+                (CONFIGURATION, 0x1_0400),
+                (FRAME, 0x1000),
+                (LENGTH, 1),
+                (START, 1),
+            ] {
+                write(&mut control, &mut h, BASE + offset, value);
+            }
+            assert_eq!(control.chip.get(&(4, 0)), Some(&mode));
+            assert_eq!(cadence.held(), held, "sensor mode {mode:#x}");
+        }
+    }
     #[test]
     fn register_bus_reads_back_chip_writes_and_completes_at_once() {
         let mut control = Control::new(BASE).unwrap();
@@ -747,6 +976,7 @@ mod tests {
                 select: 4,
                 low: 0x1d,
                 high: 0x1e,
+                sensor: None,
                 value: value.clone(),
             })
             .unwrap();
@@ -799,11 +1029,88 @@ mod tests {
                 select: 4,
                 low: 0x1d,
                 high: 0x1e,
+                sensor: None,
                 value: value.clone(),
             })
             .unwrap();
         other.restore(&saved).unwrap();
         assert_eq!(value.load(Ordering::Relaxed), 0x061e);
+    }
+
+    #[test]
+    fn a_sensor_exposure_is_its_open_lines_times_its_gain() {
+        let shutter = SensorShutter {
+            low: 7,
+            high: 8,
+            synchronized_steps: 902,
+            frame_lines: 0x1dc,
+        };
+        const FREE: u32 = 0x2_04ed;
+        assert_eq!(shutter.exposure(FREE, false, 1, 330, 0), 300 * 16);
+        // Code 2048 is one stop, 3072 two; flags above the code do not count.
+        assert_eq!(shutter.exposure(FREE, false, 1, 330, 2048), 2 * 300 * 16);
+        assert_eq!(
+            shutter.exposure(FREE, false, 1, 330, 0xc000 | 3072),
+            4 * 300 * 16
+        );
+        // A start past the frame still exposes one step.
+        assert_eq!(shutter.exposure(FREE, false, 1, 925, 0), 16);
+        // A longer or unset frame follows the display.
+        assert_eq!(shutter.exposure(0x2_3fac, false, 1, 602, 0), 300 * 16);
+        assert_eq!(shutter.exposure(0, false, 1, 602, 0), 300 * 16);
+        // Nine display frames last longer than the programmed 8150 steps, one
+        // to eight do not.
+        assert_eq!(shutter.exposure(0x2_3fac, false, 8, 7000, 0), 216 * 16);
+        assert_eq!(shutter.exposure(0x2_3fac, false, 9, 8000, 0), 118 * 16);
+        assert_eq!(shutter.exposure(0x2_3fac, false, 10, 8000, 0), 150 * 16);
+        // X-H1 2.15 behind its Q menu: frames of 1803 lines slowed to two and
+        // three display frames keep the exposures of steps 182 and 364 in one.
+        const Q: u32 = 0x2_070b;
+        for free in [false, true] {
+            assert_eq!(shutter.exposure(Q, free, 1, 182, 0), 719 * 16);
+            assert_eq!(shutter.exposure(Q, free, 2, 1085, 0), 718 * 16);
+            assert_eq!(shutter.exposure(Q, free, 1, 364, 0), 537 * 16);
+            assert_eq!(shutter.exposure(Q, free, 3, 2167, 0), 537 * 16);
+        }
+        // A free-running 4K frame: 1/60 s of its 1/24 s.
+        assert_eq!(shutter.exposure(0x2_0ea6, true, 1, 1127, 0), 748 * 16);
+
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let value = std::sync::Arc::new(AtomicU32::new(0));
+        let integration = |synchronized_steps| Integration {
+            select: 4,
+            low: 0x1d,
+            high: 0x1e,
+            sensor: Some(SensorShutter {
+                synchronized_steps,
+                ..shutter
+            }),
+            value: value.clone(),
+        };
+        assert!(
+            Control::new(BASE)
+                .unwrap()
+                .with_integration(integration(0))
+                .is_err()
+        );
+        let mut control = Control::new(BASE)
+            .unwrap()
+            .with_integration(integration(902))
+            .unwrap();
+        control.chip.insert((4, 0x1d), 0);
+        control.chip.insert((4, 0x1e), 8);
+        control.publish_integration();
+        assert_eq!(
+            value.load(Ordering::Relaxed),
+            crate::statistics::UNPUBLISHED
+        );
+        control.chip.insert((4, 7), 0x4a);
+        control.chip.insert((4, 8), 1);
+        control.publish_integration();
+        assert_eq!(value.load(Ordering::Relaxed), 2 * 572 * 16);
+        // Programming the frame length changes the exposure at once.
+        write(&mut control, &mut TestHost::new(), BASE + 0x1dc, FREE);
+        assert_eq!(value.load(Ordering::Relaxed), 2 * 300 * 16);
     }
 
     #[test]
@@ -964,11 +1271,20 @@ mod tests {
         assert_eq!(read(&mut control, &mut h, unit + 0x20), 0);
         advance(&mut control, &mut h, 310);
         assert_eq!(read(&mut control, &mut h, unit + 0x20), 1);
+        // Left running, it reads the next frame as well, and again until it is stopped.
+        write(&mut control, &mut h, unit + 0x20, 1);
+        assert_eq!(control.next_deadline(310), Some(410));
+        advance(&mut control, &mut h, 410);
+        assert_eq!(read(&mut control, &mut h, unit + 0x20), 1);
+        write(&mut control, &mut h, unit + 0x20, 1);
+        write(&mut control, &mut h, unit, 0);
+        advance(&mut control, &mut h, 510);
+        assert_eq!(control.next_deadline(510), None);
         // A start on a frame tick waits for the following frame.
         write(&mut control, &mut h, unit + 0x20, 1);
-        advance(&mut control, &mut h, 400);
+        advance(&mut control, &mut h, 600);
         write(&mut control, &mut h, unit, 1);
-        assert_eq!(control.next_deadline(400), Some(510));
+        assert_eq!(control.next_deadline(600), Some(710));
     }
 
     #[test]

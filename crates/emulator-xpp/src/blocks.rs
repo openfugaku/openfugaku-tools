@@ -12,26 +12,38 @@
 //!
 //! A block may declare [`Frames`]: while its start bit is set it finishes a
 //! frame at every multiple of the frame period and raises one interrupt edge;
-//! its stopped bit reads set only while the start bit is clear. The live-view
+//! its stopped bit reads set only while the start bit is clear. The first
+//! frame it finishes is the first one that begins at or after the start, as
+//! for the statistics engine ([`crate::statistics`]). The live-view
 //! output units at 0xfff55000 + 0x1000*n start with +0xc8 bit 28 (0xc3a98c),
 //! their stop clears it and waits for +0xd8 bit 8, and their edge handlers
 //! (GIC 107 + n) report the frame to the imaging dispatcher.
 //!
 //! A live-view output unit may declare a uniform image: before each frame
 //! interrupt it writes `lines` lines of packed 4:2:2 pixel pairs (Y0 Y1 Cb Cr)
-//! to the buffer at +0xc0, +0xc4 pixels wide (two bytes per pixel). The
+//! to the buffer at +0xc0, whose rows are +0xc4 pixels apart (two bytes per
+//! pixel). Once the firmware has written the output size at +0x18
+//! (`(lines - 1) << 16 | (width - 1)`), it decides the lines and the width:
+//! X-H1 2.15 writes 480 x 720 for the rear screen and 852 x 1280 for the
+//! viewfinder, whose smaller picture is 720 x 1088 in rows of 1280. The
 //! firmware moves +0xc0 through its buffers between frames (unit 1:
 //! 0xa7d6000 + 0x180000*k, 720 pixels) and the display shows the buffer the
 //! unit finished last. Other data the unit or the rest of the pipeline moves
 //! is not modeled. Instead of the uniform image a unit may declare the
 //! virtual post-ISP scene ([`fujimod_virtual_scene::PROFILE`]: color bars, a
 //! ramp and a moving square, BT.601 limited 4:2:2), sampled over the whole
-//! scene into the programmed width and `lines`, one phase per frame.
+//! scene into the programmed width and lines, one phase per frame.
 //!
 //! A block may instead declare a [`Job`]: each write that sets its start bit
 //! while no job is in flight finishes one job after the declared ticks. The
 //! job sets the status bit, the interrupt line is high while a status bit is
 //! set, and writing a status bit clears it, as for the face detection engine.
+//! A job may declare that its start bit reads clear again when it finishes.
+//! X-H1 2.15 resets 0xfffc4000 by reading +0x00, clearing bit 28 and writing
+//! the word back (0x179b590): a start bit that still read set would start a
+//! second job there, whose interrupt can arrive before the firmware has
+//! started the real one. That the bit clears itself is inferred from this
+//! code, which never clears it, not measured.
 //! The block at 0xfff7f000 (driver 0x1558424..0x1558a94) starts with +0x04
 //! bit 0 (0x15589c4); its handler 0x1558108 reads +0x44, writes 1 to it and
 //! calls the job's callback. A job without a status bit instead declares a
@@ -62,6 +74,12 @@
 //! and reading it back until 0; the power-off path writes 0 to bit 0 of
 //! 0xfff6c400 and waits for that bit to read set again.
 //!
+//! A block may declare [`Follower`]s: a status field that reads set exactly
+//! while a request field is set. The X-H1 2.15 viewfinder link at 0xfff67000
+//! sets +0x10 bit 28 and waits for bit 24 (0xcfc668); its stop clears bit 28
+//! and waits for bit 24 to read clear (0xcfc7ac). The delay between the two is
+//! not modeled.
+//!
 //! A block's base only has to be word-aligned, so a block can cover the rest
 //! of a page whose first words another model owns, as long as it stays inside
 //! that page.
@@ -76,6 +94,7 @@
 //! A job may declare a [`MovieOutput`]: when it finishes, the padded I420 frame
 //! its registers point at is converted to RGBA and published to one host
 //! scanout (the X-T20 2.11 playback display engine 0xfffd5000).
+use crate::cadence::Cadence;
 use fujimod_catalog_configuration::RegisterJobCompletion;
 use fujimod_emulator_devices::bus::ReadValidity;
 use fujimod_emulator_devices::graphics::scanout::Frame;
@@ -99,8 +118,20 @@ pub struct SourceWindow {
     size: u64,
     words: Published,
     writable: bool,
+    ticks_per_byte: Option<u64>,
 }
 impl SourceWindow {
+    /// Moves bytes no faster than one per `ticks`, as a FIFO filled or
+    /// drained at a sample rate does.
+    pub fn paced(self, ticks: u64) -> Result<Self, String> {
+        if ticks == 0 {
+            return Err("Invalid X-Processor Pro block source rate".into());
+        }
+        Ok(Self {
+            ticks_per_byte: Some(ticks),
+            ..self
+        })
+    }
     pub fn new(base: u64, size: u64, words: Published) -> Result<Self, String> {
         Self::with_writable(base, size, words, false)
     }
@@ -121,10 +152,14 @@ impl SourceWindow {
             size,
             words,
             writable,
+            ticks_per_byte: None,
         })
     }
 }
 impl fujimod_emulator_ip_arm::pl330::Source for SourceWindow {
+    fn transfer_ticks(&self, bytes: u64) -> Option<u64> {
+        self.ticks_per_byte.map(|ticks| bytes.saturating_mul(ticks))
+    }
     fn contains(&self, address: u64, len: usize) -> bool {
         address >= self.base
             && address
@@ -288,6 +323,14 @@ pub struct Command {
     pub mask: u32,
     pub state: u32,
 }
+/// Status that follows a request: the `status` (offset, mask) field reads set
+/// while every bit of the `request` (offset, mask) field is set, and clear
+/// otherwise, whatever is written to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Follower {
+    pub request: (u64, u32),
+    pub status: (u64, u32),
+}
 /// Data a job moves when it finishes (see [`crate::development`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Work {
@@ -356,6 +399,17 @@ const DEVELOP_DESTINATION_STRIDE: u64 = 0x20;
 const DEVELOP_RAW_DESTINATION: u64 = 0x28;
 const DEVELOP_RAW_DESTINATION_STRIDE: u64 = 0x2c;
 const DEVELOP_RAW_OUTPUT: u32 = 0x010c_0c02;
+/// The port at +0x28 also carries a reduced developed picture. +0x04 bits
+/// 24..25 name its reduction: X-H1 2.15 (0x1873370) sets 2 for a half and 3
+/// for a quarter of the picture, and 1 for a 4K movie frame, which runs with
+/// only this port (bits 0..2 = 4) and mode 0x01606000. That frame is three
+/// quarters of its source: 5216 samples a line become 3912 pixels, of which the
+/// resizer takes the middle 3840. The ratio is read from that crop and not
+/// from a register; the output is declared to start at the source's first line.
+/// The other two reductions have not been seen alone and are refused.
+const DEVELOP_REDUCED: u32 = 0x0160_6000;
+const DEVELOP_REDUCTION: u32 = 3 << 24;
+const DEVELOP_REDUCTION_4K: u32 = 1 << 24;
 /// Second pass of X-T20 2.11 RAW conversion: after developing the RAF mosaic
 /// with the shot's mode (0x01666602), the firmware runs the engine again on
 /// that packed 4:2:2 output, 24 lines in, writing one stride less 128 pixels
@@ -475,6 +529,7 @@ struct State {
 }
 const BUFFER: u64 = 0xc0;
 const WIDTH: u64 = 0xc4;
+const OUTPUT_SIZE: u64 = 0x18;
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -487,6 +542,7 @@ pub struct Block {
     /// (offset, mask) of status bits that always read set.
     idle: Vec<(u64, u32)>,
     frames: Option<Frames>,
+    cadence: Cadence,
     job: Option<Job>,
     job_completion: Option<RegisterJobCompletion>,
     work: Option<Work>,
@@ -497,6 +553,7 @@ pub struct Block {
     /// (offset, value) of words that read a fixed value whatever is written.
     fixed: Vec<(u64, u32)>,
     commands: Vec<Command>,
+    followers: Vec<Follower>,
     /// Where this block publishes its words.
     published: Option<Published>,
     /// The color unit's words, for the film law of a development job, and
@@ -566,6 +623,7 @@ impl Block {
             size,
             idle,
             frames,
+            cadence: Cadence::default(),
             job: None,
             job_completion: None,
             work: None,
@@ -574,6 +632,7 @@ impl Block {
             image: None,
             fixed: Vec::new(),
             commands: Vec::new(),
+            followers: Vec::new(),
             published: None,
             color: None,
             tone: None,
@@ -791,6 +850,9 @@ impl Block {
         let source = u64::from(word(DEVELOP_SOURCE));
         let destination = u64::from(word(DEVELOP_RAW_DESTINATION));
         let port_distance = source_stride + 256;
+        let bytes = source_stride * (lines as u64 - 1) + row_bytes;
+        let placed =
+            source.checked_sub(destination) == Some(port_distance) && port_distance < bytes;
         if destination == 0
             || !destination.is_multiple_of(8)
             || !source.is_multiple_of(8)
@@ -799,15 +861,11 @@ impl Block {
             || width > 0x3001
             || lines > 0x3001
             || destination_stride != source_stride
-            || source.checked_sub(destination) != Some(port_distance)
-            || port_distance >= source_stride * (lines as u64 - 1) + row_bytes
+            || !placed
         {
             return Err("Unmodeled still RAW output geometry".into());
         }
-        let input = cx.ram_bytes(
-            source,
-            (source_stride * (lines as u64 - 1) + row_bytes) as usize,
-        )?;
+        let input = cx.ram_bytes(source, bytes as usize)?;
         for y in 0..lines as u64 {
             let from = source_stride * (y + 1).min(lines as u64 - 1);
             cx.ram_write(
@@ -825,12 +883,20 @@ impl Block {
         let (rows, destination, destination_stride) = match work {
             Work::Audio => return Err("The audio converter converts through its own path".into()),
             Work::Develop { phase } => {
-                if word(DEVELOP_MODE) == DEVELOP_RAW_OUTPUT
-                    && word(DEVELOP_CONTROL) & 7 == 7
-                    && word(DEVELOP_DESTINATION) == 0
-                    && word(DEVELOP_DESTINATION_STRIDE) == 0
+                let secondary_only =
+                    word(DEVELOP_DESTINATION) == 0 && word(DEVELOP_DESTINATION_STRIDE) == 0;
+                if (word(DEVELOP_MODE), word(DEVELOP_CONTROL) & 7) == (DEVELOP_RAW_OUTPUT, 7)
+                    && secondary_only
                 {
                     return self.finish_raw_output(cx);
+                }
+                let reduced =
+                    word(DEVELOP_MODE) == DEVELOP_REDUCED && word(DEVELOP_CONTROL) & 7 == 4;
+                if reduced
+                    && (!secondary_only
+                        || word(DEVELOP_CONTROL) & DEVELOP_REDUCTION != DEVELOP_REDUCTION_4K)
+                {
+                    return Err("Unmodeled reduced picture".into());
                 }
                 let (lines, width) = crate::development::size(word(DEVELOP_SIZE));
                 let source = address(DEVELOP_SOURCE);
@@ -893,11 +959,34 @@ impl Block {
                         fujimod_emulator_imaging::xtrans::Cfa::XTrans,
                         film.as_ref().map(|(film, factors)| (film, *factors)),
                     )?;
-                    (
-                        rows,
-                        address(DEVELOP_DESTINATION),
-                        stride(DEVELOP_DESTINATION_STRIDE),
-                    )
+                    if reduced {
+                        let width = width & !1;
+                        let picture = rows
+                            .iter()
+                            .flat_map(|row| &row[..2 * width])
+                            .copied()
+                            .collect::<Vec<_>>();
+                        let scale = crate::development::Scale {
+                            stride: 2 * width,
+                            lines,
+                            width,
+                            out_lines: lines * 3 / 4,
+                            out_width: (width * 3 / 4) & !1,
+                            step_x: 4. / 3.,
+                            step_y: 4. / 3.,
+                        };
+                        (
+                            crate::development::resample(&picture, scale)?,
+                            address(DEVELOP_RAW_DESTINATION),
+                            stride(DEVELOP_RAW_DESTINATION_STRIDE),
+                        )
+                    } else {
+                        (
+                            rows,
+                            address(DEVELOP_DESTINATION),
+                            stride(DEVELOP_DESTINATION_STRIDE),
+                        )
+                    }
                 }
             }
             Work::Resize => {
@@ -1009,6 +1098,44 @@ impl Block {
         self.commands = commands;
         Ok(self)
     }
+    /// Follow a free-running sensor's frames.
+    pub fn with_cadence(mut self, cadence: Cadence) -> Self {
+        self.cadence = cadence;
+        self
+    }
+    /// Status fields that follow a request field of this block.
+    pub fn with_followers(mut self, followers: Vec<Follower>) -> Result<Self, String> {
+        let field = |(o, mask): (u64, u32)| o & 3 != 0 || o >= self.size || mask == 0;
+        let shares =
+            |(o, mask): (u64, u32), (other, bits): (u64, u32)| o == other && mask & bits != 0;
+        // A follower's status is never another law's field or another
+        // follower's request; its request is an ordinary stored field.
+        let special = |f: (u64, u32)| {
+            self.idle.iter().any(|&i| shares(f, i))
+                || self.fixed.iter().any(|&(o, _)| f.0 == o)
+                || self.commands.iter().any(|c| shares(f, (c.status, c.mask)))
+                || self.job.is_some_and(|j| {
+                    j.start.0 == f.0
+                        || j.status.is_some_and(|s| s.0 == f.0)
+                        || j.stop.is_some_and(|s| s.0 == f.0)
+                })
+                || self
+                    .frames
+                    .is_some_and(|r| r.start.0 == f.0 || r.stopped.0 == f.0)
+        };
+        if followers.iter().enumerate().any(|(n, f)| {
+            field(f.request)
+                || field(f.status)
+                || special(f.request)
+                || special(f.status)
+                || followers.iter().any(|g| shares(f.status, g.request))
+                || followers[..n].iter().any(|g| shares(f.status, g.status))
+        }) {
+            return Err("Invalid X-Processor Pro register block follower".into());
+        }
+        self.followers = followers;
+        Ok(self)
+    }
     /// A uniform live-view image written at each frame: lines and Y, Cb, Cr.
     pub fn with_live_view_image(self, lines: u32, ycbcr: [u8; 3]) -> Result<Self, String> {
         let [y, cb, cr] = ycbcr;
@@ -1083,7 +1210,10 @@ impl Block {
     }
     /// The published exposure and scene-light factors applied to film light.
     fn film_factor(&self) -> f64 {
-        let exposure = self.film_exposure.as_ref().map_or(1., |e| e.factor());
+        let exposure = self
+            .film_exposure
+            .as_ref()
+            .map_or(1., |e| e.factor(&self.cadence));
         let light = self.film_light.as_ref().map_or(1., |l| l.factor());
         exposure * light
     }
@@ -1234,14 +1364,27 @@ impl Block {
             return;
         };
         let word = |o| self.state.words.get(&o).copied().unwrap_or(0);
-        let (address, width) = (word(BUFFER), word(WIDTH));
-        if width == 0 {
+        let (address, stride) = (word(BUFFER), word(WIDTH));
+        if stride == 0 {
             return;
         }
-        if width & 1 != 0 || width > 0x2000 {
+        if stride & 1 != 0 || stride > 0x2000 {
             return cx.fail("Unsupported live-view line width");
         }
-        let (width, lines) = (u64::from(width), u64::from(*lines));
+        let stride = u64::from(stride);
+        let (lines, width) = match word(OUTPUT_SIZE) {
+            0 => (u64::from(*lines), stride),
+            size => {
+                let (lines, width) = crate::development::size(size);
+                (lines as u64, width as u64)
+            }
+        };
+        if width & 1 != 0 || width > stride {
+            return cx.fail("Unsupported live-view picture width");
+        }
+        if lines > 4096 {
+            return cx.fail("Unsupported live-view line count");
+        }
         // A film without a declared picture develops the board's picture,
         // when it shows one, at the brightness the board declares.
         let board = match (picture, &self.film_picture) {
@@ -1318,7 +1461,15 @@ impl Block {
         let Ok(image) = image else {
             return cx.fail("Live-view scene output refused");
         };
-        if cx.ram_write(u64::from(address), &image).is_err() {
+        let written = if width == stride {
+            cx.ram_write(u64::from(address), &image)
+        } else {
+            (0..)
+                .step_by(2 * stride as usize)
+                .zip(image.chunks(2 * width as usize))
+                .try_for_each(|(at, row)| cx.ram_write(u64::from(address) + at, row))
+        };
+        if written.is_err() {
             cx.fail("Live-view buffer outside RAM");
         }
     }
@@ -1392,7 +1543,15 @@ impl Block {
                     frames.stopped.1
                 };
         }
-        self.state.words.get(&offset).copied().unwrap_or(0) & !self.stopped_mask(offset) | idle
+        let word = |o: u64| self.state.words.get(&o).copied().unwrap_or(0);
+        let mut value = word(offset);
+        for f in self.followers.iter().filter(|f| f.status.0 == offset) {
+            value &= !f.status.1;
+            if word(f.request.0) & f.request.1 == f.request.1 {
+                value |= f.status.1;
+            }
+        }
+        value & !self.stopped_mask(offset) | idle
     }
     /// Publish the movie engine's padded I420 frame as one host scanout.
     /// Finish a merge job: blend the programmed input planes into the
@@ -1601,11 +1760,7 @@ impl Device for Block {
                 // A frame already under way at the start is not reported: X-H1
                 // 2.15 takes a second result for one continuous-high still as
                 // an error and stops saving.
-                (true, None) => cx
-                    .now()
-                    .div_ceil(frames.period)
-                    .checked_add(1)
-                    .and_then(|n| n.checked_mul(frames.period)),
+                (true, None) => self.cadence.first_whole(frames.period, cx.now()),
             };
         }
     }
@@ -1658,12 +1813,14 @@ impl Device for Block {
         if cx.now() < due {
             return;
         }
-        self.write_image(cx);
-        cx.set_irq(frames.irq, true);
-        cx.set_irq(frames.irq, false);
-        self.state.frames += 1;
-        let step = ((cx.now() - due) / frames.period + 1).checked_mul(frames.period);
-        self.state.due = step.and_then(|step| due.checked_add(step));
+        if !self.cadence.held() {
+            self.cadence.frame(frames.period, cx.now());
+            self.write_image(cx);
+            cx.set_irq(frames.irq, true);
+            cx.set_irq(frames.irq, false);
+            self.state.frames += 1;
+        }
+        self.state.due = self.cadence.after(frames.period, cx.now());
         if self.state.due.is_none() {
             cx.fail("Register block frame deadline overflow");
         }
@@ -1740,7 +1897,7 @@ impl Block {
             || self
                 .frames
                 .zip(state.due)
-                .is_some_and(|(f, at)| at % f.period != 0)
+                .is_some_and(|(f, at)| !self.cadence.holds(f.period, at))
         {
             return Err("Invalid register block checkpoint".into());
         }
@@ -2200,11 +2357,45 @@ mod tests {
         write(&mut unit, &mut h, BASE + BUFFER, 0x2000);
         advance(&mut unit, &mut h, 20);
         assert_eq!(h.ram[0x2000..0x2004], [73, 73, 114, 138]);
+        // The programmed output size decides the lines: five here, not three.
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 4 << 16 | 3);
+        write(&mut unit, &mut h, BASE + BUFFER, 0x3000);
+        advance(&mut unit, &mut h, 30);
+        assert_eq!(h.ram[0x3024..0x3028], [73, 73, 114, 138]);
+        assert_eq!(h.ram[0x3028], 0);
         write(&mut unit, &mut h, BASE + WIDTH, 3);
-        h.now = 30;
+        h.now = 40;
         let mut cx = h.cx();
         unit.advance(&mut cx);
         assert_eq!(cx.refusal(), Some("Unsupported live-view line width"));
+    }
+
+    #[test]
+    fn a_live_view_picture_narrower_than_its_rows_leaves_their_ends_alone() {
+        // The X-H1 2.15's smaller viewfinder picture: 1088 of 1280 columns.
+        use fujimod_emulator_devices::test_host::advance;
+        let frames = Frames {
+            start: (0xc8, 1 << 28),
+            stopped: (0xd8, 0x100),
+            irq: 108,
+            period: 10,
+        };
+        let mut unit = Block::new(BASE, 0x200, vec![(0, 1)], Some(frames))
+            .unwrap()
+            .with_live_view_image(1, [73, 114, 138])
+            .unwrap();
+        let mut h = TestHost::new();
+        h.ram[0x1000..0x1010].fill(9);
+        write(&mut unit, &mut h, BASE + BUFFER, 0x1000);
+        write(&mut unit, &mut h, BASE + WIDTH, 4);
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 0x1_0001);
+        write(&mut unit, &mut h, BASE + 0xc8, 1 << 28);
+        advance(&mut unit, &mut h, 10);
+        let pair = [73, 73, 114, 138];
+        assert_eq!(h.ram[0x1000..0x1004], pair);
+        assert_eq!(h.ram[0x1004..0x1008], [9; 4]);
+        assert_eq!(h.ram[0x1008..0x100c], pair);
+        assert_eq!(h.ram[0x100c..0x1010], [9; 4]);
     }
 
     #[test]
@@ -2441,6 +2632,7 @@ mod tests {
                 .with_film_exposure(Exposure {
                     value: value.clone(),
                     reference: 1566,
+                    shutter: false,
                 })
                 .unwrap()
                 .with_film_scene_light(SceneLight {
@@ -2495,7 +2687,8 @@ mod tests {
             plain
                 .with_film_exposure(Exposure {
                     value: value.clone(),
-                    reference: 1566
+                    reference: 1566,
+                    shutter: false,
                 })
                 .is_err()
         );
@@ -2583,7 +2776,7 @@ mod tests {
         let block = |idle| Block::new(ENGINE, 0x1000, idle, None).unwrap();
         assert!(block(vec![(0x3c, 1 << 20 | 1)]).with_job(job).is_err());
         let mut engine = block(vec![(0, 1 << 28), (0x3c, 1 << 20)])
-            .with_job(job)
+            .with_job_completion(job, Some(RegisterJobCompletion::ClearStartOnStatus))
             .unwrap();
         let mut h = TestHost::new();
         assert_eq!(read(&mut engine, &mut h, ENGINE + 0x3c), 1 << 20);
@@ -2592,6 +2785,12 @@ mod tests {
         assert_eq!(read(&mut engine, &mut h, ENGINE + 0x3c), 1 << 20 | 1);
         write(&mut engine, &mut h, ENGINE + 0x3c, 1);
         assert_eq!(read(&mut engine, &mut h, ENGINE + 0x3c), 1 << 20);
+        // The start bit cleared itself, so the firmware's reset (0x179b590:
+        // read +0x00, clear bit 28, write it back) starts no second job.
+        assert_eq!(read(&mut engine, &mut h, ENGINE), 1 << 28);
+        write(&mut engine, &mut h, ENGINE, 0);
+        assert_eq!(engine.next_deadline(10), None);
+        assert_eq!(engine.state.jobs, 1);
         // 0xfff98000: start +0x04 bit 0, no status; the handler stops it
         // (+0x00 = 0) to acknowledge interrupt 130.
         let job = Job {
@@ -2701,6 +2900,66 @@ mod tests {
         engine.advance(&mut cx);
         assert_eq!(cx.refusal(), Some("Unmodeled still RAW output geometry"));
         assert_eq!(engine.state.jobs, 1);
+    }
+
+    #[test]
+    fn a_4k_frame_develops_to_three_quarters_of_its_size() {
+        const BASE: u64 = 0xfff98000;
+        const STRIDE: usize = 64;
+        const SOURCE: usize = 0x1000;
+        const DESTINATION: usize = 0x2000;
+        let run = |control: u32| {
+            let mut host = TestHost::new();
+            // A flat gray, a little above black.
+            let mosaic = 0x1000u16.to_le_bytes().repeat(12 * STRIDE / 2);
+            host.ram[SOURCE..SOURCE + mosaic.len()].copy_from_slice(&mosaic);
+            let mut engine = Block::new(BASE, 0x1000, vec![], None)
+                .unwrap()
+                .with_job(Job {
+                    start: (DEVELOP_CONTROL, 5),
+                    status: None,
+                    stop: Some((0, 1)),
+                    irq: 130,
+                    ticks: 10,
+                })
+                .unwrap()
+                .with_work(Work::Develop { phase: (2, 2) })
+                .unwrap();
+            for (register, value) in [
+                (DEVELOP_SOURCE, SOURCE as u32),
+                (DEVELOP_SOURCE_STRIDE, STRIDE as u32 / 2),
+                (DEVELOP_SIZE, (11 << 16) | 24),
+                (DEVELOP_MODE, DEVELOP_REDUCED),
+                (DEVELOP_RAW_DESTINATION, DESTINATION as u32),
+                (DEVELOP_RAW_DESTINATION_STRIDE, STRIDE as u32 / 2),
+                (DEVELOP_CONTROL, control),
+            ] {
+                write(&mut engine, &mut host, BASE + register, value);
+            }
+            host.now = 10;
+            let mut cx = host.cx();
+            engine.advance(&mut cx);
+            let refusal = cx.refusal().map(str::to_owned);
+            (
+                host.ram[DESTINATION..DESTINATION + 10 * STRIDE].to_vec(),
+                refusal,
+            )
+        };
+        // 24 x 12 samples make 18 x 9 pixels, packed as pairs of one color.
+        let (written, refusal) = run(0x0122_0004);
+        assert_eq!(refusal, None);
+        let pair = &written[..4];
+        assert!(pair[0] != 0 && pair[0] == pair[1]);
+        for (y, line) in written.chunks(STRIDE).enumerate() {
+            let (picture, rest) = line.split_at(if y < 9 { 36 } else { 0 });
+            assert!(picture.chunks(4).all(|p| p == pair), "line {y}");
+            assert!(rest.iter().all(|&byte| byte == 0), "line {y}");
+        }
+        // The half and quarter pictures come with a full one.
+        assert_eq!(
+            run(0x0222_0004).1.as_deref(),
+            Some("Unmodeled reduced picture")
+        );
     }
 
     #[test]
@@ -2895,6 +3154,60 @@ mod tests {
     }
 
     #[test]
+    fn a_status_field_follows_its_request_field() {
+        // X-H1 2.15 viewfinder link: the start 0xcfc378 polls +0x10 bit 24
+        // after setting bit 28, the stop 0xcfc710 polls it after clearing it.
+        let base = 0xfff6_7000;
+        let link = |followers| {
+            Block::new(base, 0x1000, vec![(0, 1)], None)
+                .unwrap()
+                .with_followers(followers)
+        };
+        let lock = Follower {
+            request: (0x10, 1 << 28),
+            status: (0x10, 1 << 24),
+        };
+        let mut block = link(vec![lock]).unwrap();
+        let mut h = TestHost::new();
+        write(&mut block, &mut h, base, 0);
+        assert_eq!(read(&mut block, &mut h, base), 1);
+        // The status reads clear while nothing is requested, even if written.
+        write(&mut block, &mut h, base + 0x10, 1 << 24 | 0x42);
+        assert_eq!(read(&mut block, &mut h, base + 0x10), 0x42);
+        write(&mut block, &mut h, base + 0x10, 1 << 28 | 0x42);
+        assert_eq!(read(&mut block, &mut h, base + 0x10), 0x1100_0042);
+        // A read-modify-write that clears the request clears the status.
+        write(&mut block, &mut h, base + 0x10, 0x0100_0042);
+        assert_eq!(read(&mut block, &mut h, base + 0x10), 0x42);
+        // Another law's field, a shared field and a field outside refuse.
+        for bad in [
+            Follower {
+                status: (0, 1),
+                ..lock
+            },
+            Follower {
+                status: lock.request,
+                ..lock
+            },
+            Follower {
+                status: (0x10, 0),
+                ..lock
+            },
+            Follower {
+                request: (0x1000, 1),
+                ..lock
+            },
+            Follower {
+                request: (0x12, 1),
+                ..lock
+            },
+        ] {
+            assert!(link(vec![bad]).is_err(), "{bad:?}");
+        }
+        assert!(link(vec![lock, lock]).is_err());
+    }
+
+    #[test]
     fn the_dram_doorbell_command_answers_the_status_word_the_driver_polls() {
         // X-Pro2 5.11 driver 0x00b2a964 stores 0x01000800 to +0xe4 through the word
         // accessor 0x5aa2c and spins on the word load 0x5aa74 of +0xe8 until bits 5..0
@@ -2935,6 +3248,11 @@ mod tests {
         assert!(window.contains(0xfff1b020, 4));
         assert!(!window.contains(0xfff1afff, 2));
         assert!(!window.contains(0xfff1b0ff, 2));
+        // An audio codec presents samples at its own rate, not the bus's.
+        assert_eq!(window.transfer_ticks(8), None);
+        let codec = || SourceWindow::new(0xfff1b000, 0x100, Published::default()).unwrap();
+        assert_eq!(codec().paced(125).unwrap().transfer_ticks(8), Some(1000));
+        assert!(codec().paced(0).is_err());
         assert_eq!(
             window.read(0xfff1b020, 4).unwrap(),
             [0x44, 0x33, 0x22, 0x11]

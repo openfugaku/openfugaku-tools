@@ -491,6 +491,11 @@ impl Catalog {
             wiring.remove("basis");
             out.insert("xpp_shutter".into(), Value::Object(wiring));
         }
+        if let Some(stabilizer) = board["stabilizer"].as_object() {
+            let mut wiring = stabilizer.clone();
+            wiring.remove("basis");
+            out.insert("xpp_stabilizer".into(), Value::Object(wiring));
+        }
         if let Some(buses) = board["byte_i2c_inputs"].as_object() {
             let controllers = byte_i2c_controllers(|id| self.block(id), buses)?;
             out.insert("byte_i2c".into(), json!(controllers));
@@ -891,6 +896,8 @@ impl Catalog {
                         "irq": b.interrupt(Some("interrupt")).or(b.interrupt(None)), "ticks": job["ticks"]}) },
                     "fixed": rows("fixed_words").iter().map(|w| json!([w["offset"], w["value"]])).collect::<Vec<_>>(),
                     "commands": rows("commands"),
+                    "followers": rows("followers").iter().map(|f| json!({
+                        "request": bits(&f["request"]), "status": bits(&f["status"])})).collect::<Vec<_>>(),
                 }))
             })
             .collect()
@@ -1702,6 +1709,23 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|&(lo, hi)| lo <= words[0] && hi >= words[2] + 4)
+        );
+    }
+
+    #[test]
+    fn native_board_uses_the_declared_stabilizer() {
+        let mut catalog = xt3();
+        catalog.board["stabilizer"] = json!({
+            "basis": "test", "port": 0xfff2_c000u64, "replies": [[0x28, 0x1234]],
+            "power": [15, 0, 0], "ready": [0, 9], "line": 9,
+            "ready_ticks": 960000, "release_ticks": 960000, "poll_ticks": 48000,
+        });
+        let fields = catalog.body_fields().unwrap();
+        assert_eq!(
+            fields["xpp_stabilizer"],
+            json!({"port": 0xfff2_c000u64, "replies": [[0x28, 0x1234]],
+                   "power": [15, 0, 0], "ready": [0, 9], "line": 9,
+                   "ready_ticks": 960000, "release_ticks": 960000, "poll_ticks": 48000})
         );
     }
 

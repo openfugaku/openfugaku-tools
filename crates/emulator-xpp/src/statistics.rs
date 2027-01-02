@@ -10,7 +10,14 @@
 //! While started, the engine finishes a frame at every frame tick, counted
 //! from tick zero with the frame sync's declared period, and sets every
 //! enabled status bit; the interrupt line is high while an enabled status bit
-//! is set. No frame is ever in flight, so +0x1ec reads only the idle bit and
+//! is set. The first frame it finishes is the first one that begins at or
+//! after the start: a frame already under way was not measured from its
+//! beginning, so it reports nothing. X-H1 2.15 depends on this in its fastest
+//! burst. It starts the engine between two ticks for the still and requests
+//! the stop 3 ms after the next tick; a report for the frame under way gives
+//! the still two results, and the second one stops its record task
+//! (0x1888d60). The rule is inferred from that code, not measured. The status
+//! words never show a frame in flight: +0x1ec reads only the idle bit and
 //! +0x00 bit 0 reads set. Other words read back their last write.
 //!
 //! The twelve output buffers are the words +0x1b8..+0x1e4; each holds the
@@ -51,6 +58,7 @@
 //! buffers of the same scene). Declared light words of a buffer are linear
 //! light sums and follow the same scale as the zone sums; the other words are
 //! written as declared. The other buffers are not written.
+use crate::cadence::Cadence;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -132,6 +140,7 @@ pub struct Engine {
     base: u64,
     irq: u32,
     period: u64,
+    cadence: Cadence,
     scene: Option<[u32; 3]>,
     picture: Option<Picture>,
     /// The board's picture is measured against this wall radiance when no
@@ -242,24 +251,35 @@ struct Buffer {
     words: Vec<u32>,
     light: Vec<u32>,
 }
-/// The register code shared by metering and live view, and the code at
-/// which the declared scene was measured.
+/// The exposure shared by metering and live view, and the one at which the
+/// declared scene was measured.
 pub struct Exposure {
     pub value: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub reference: u32,
+    /// Both are exposed steps times gain, from a declared sensor shutter,
+    /// instead of the gain register's code alone.
+    pub shutter: bool,
 }
 impl Exposure {
-    /// Model reciprocal gain relative to the reference. The firmware's
-    /// equal-stop steps form a geometric series in (4096 - code). Zero
-    /// is unity sensor gain, so a bright scene still produces signal.
-    pub fn factor(&self) -> f64 {
-        let code = self.value.load(std::sync::atomic::Ordering::Relaxed);
-        if code == UNPUBLISHED {
+    /// The scale of the sensor frame that ended last, or the published one
+    /// while no frames are counted (1 until a value is published).
+    ///
+    /// The gain is reciprocal: the firmware's equal-stop steps form a
+    /// geometric series in (4096 - code). Code 0 is unity gain, so a bright
+    /// scene still produces signal.
+    pub fn factor(&self, cadence: &Cadence) -> f64 {
+        let value = cadence
+            .exposure()
+            .unwrap_or_else(|| self.value.load(std::sync::atomic::Ordering::Relaxed));
+        if value == UNPUBLISHED {
             return 1.;
+        }
+        if self.shutter {
+            return f64::from(value) / f64::from(self.reference);
         }
         // Only the twelve-bit range has a defined positive denominator.
         let distance = |v: u32| f64::from(4096 - v.min(4095));
-        distance(self.reference) / distance(code)
+        distance(self.reference) / distance(value)
     }
 }
 /// The integration value before the firmware wrote both of its bytes.
@@ -390,6 +410,7 @@ impl Engine {
             base,
             irq,
             period,
+            cadence: Cadence::default(),
             scene: None,
             picture: None,
             board: None,
@@ -400,6 +421,11 @@ impl Engine {
             buffers: Vec::new(),
             state: State::default(),
         })
+    }
+    /// Follow a free-running sensor's frames.
+    pub fn with_cadence(mut self, cadence: Cadence) -> Self {
+        self.cadence = cadence;
+        self
     }
     /// A uniform scene: the red, green and blue sum of every zone.
     pub fn with_scene(mut self, zone_sums: [u32; 3]) -> Self {
@@ -518,7 +544,10 @@ impl Engine {
     /// Scale of the declared scene light: the published integration value
     /// (1 until one is published) times the published scene-light scale.
     fn scene_factor(&self) -> f64 {
-        let exposure = self.exposure.as_ref().map_or(1., Exposure::factor);
+        let exposure = self
+            .exposure
+            .as_ref()
+            .map_or(1., |e| e.factor(&self.cadence));
         exposure * f64::from(self.state.light) / f64::from(LIGHT_UNIT)
     }
     /// A declared buffer: the output word (+0x1b8..+0x1e4) and its contents.
@@ -733,12 +762,7 @@ impl Device for Engine {
                 self.state.due = match (value & START != 0, self.state.due) {
                     (false, _) => None,
                     (true, Some(at)) => Some(at),
-                    (true, None) => {
-                        let now = cx.now();
-                        (now / self.period)
-                            .checked_add(1)
-                            .and_then(|n| n.checked_mul(self.period))
-                    }
+                    (true, None) => self.cadence.first_whole(self.period, cx.now()),
                 };
                 self.state.words.insert(CONTROL, value);
             }
@@ -750,16 +774,17 @@ impl Device for Engine {
         self.update_line(cx);
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
-        let Some(due) = self.state.due.filter(|at| *at <= cx.now()) else {
+        if self.state.due.is_none_or(|at| at > cx.now()) {
             return;
-        };
-        self.state.status |= self.word(ENABLE) & SOURCES;
-        self.state.frames += 1;
-        self.write_buffers(cx);
-        let frames = (cx.now() - due) / self.period + 1;
-        self.state.due = frames
-            .checked_mul(self.period)
-            .and_then(|step| due.checked_add(step));
+        }
+        // A display frame the sensor exposes through ends nothing.
+        if !self.cadence.held() {
+            self.cadence.frame(self.period, cx.now());
+            self.state.status |= self.word(ENABLE) & SOURCES;
+            self.state.frames += 1;
+            self.write_buffers(cx);
+        }
+        self.state.due = self.cadence.after(self.period, cx.now());
         if self.state.due.is_none() {
             cx.fail("Statistics engine deadline overflow");
         }
@@ -784,7 +809,9 @@ impl Engine {
     fn check(&self, state: &State) -> Result<(), String> {
         let started = state.words.get(&CONTROL).is_some_and(|w| w & START != 0);
         if started != state.due.is_some()
-            || state.due.is_some_and(|at| at % self.period != 0)
+            || state
+                .due
+                .is_some_and(|at| !self.cadence.holds(self.period, at))
             || state.words.keys().any(|o| o & 3 != 0 || *o >= STATE)
             || state.light > (LIGHT_MAX * f64::from(LIGHT_UNIT)) as u32
         {
@@ -1143,6 +1170,7 @@ mod tests {
             .with_exposure(Exposure {
                 value: integration.clone(),
                 reference: 1566,
+                shutter: false,
             })
             .unwrap()
             .with_scene_light(SceneLight {
@@ -1278,20 +1306,75 @@ mod tests {
         use std::sync::atomic::{AtomicU32, Ordering};
         let exposure = Exposure {
             reference: 3207,
+            shutter: false,
             value: std::sync::Arc::new(AtomicU32::new(3207)),
         };
-        assert_eq!(exposure.factor(), 1.);
+        assert_eq!(exposure.factor(&Cadence::default()), 1.);
         let mut previous: Option<f64> = None;
         for code in [591, 1023, 1421, 1767] {
             exposure.value.store(code, Ordering::Relaxed);
-            let gain = exposure.factor();
+            let gain = exposure.factor(&Cadence::default());
             if let Some(last) = previous {
                 assert!(((gain / last).log2() - 0.2).abs() < 0.015);
             }
             previous = Some(gain);
         }
         exposure.value.store(u16::MAX.into(), Ordering::Relaxed);
-        assert!(exposure.factor().is_finite());
+        assert!(exposure.factor(&Cadence::default()).is_finite());
+    }
+
+    #[test]
+    fn a_frame_through_withheld_pulses_reports_once_with_its_long_exposure() {
+        use crate::cadence::{FramePad, Programmed};
+        use fujimod_emulator_ip::socionext::gpio::{Gpio, Pins};
+        use std::sync::atomic::AtomicU32;
+        const GPIO: u64 = 0xfff0_c000;
+        let pins = Pins::new([0; 16]);
+        let mut gpio = Gpio::new(GPIO, pins.clone()).unwrap();
+        let cadence = Cadence::shared();
+        cadence
+            .hold_with(FramePad::new(pins, 4, 5).unwrap())
+            .unwrap();
+        let shutter = crate::imaging::SensorShutter {
+            low: 7,
+            high: 8,
+            synchronized_steps: 100,
+            frame_lines: 0x1dc,
+        };
+        let programmed = Programmed {
+            frame: 0,
+            free_running: false,
+            start: 0,
+            code: 0,
+        };
+        cadence.program(shutter, programmed);
+        let mut stats = Engine::new(BASE, 106, 1000)
+            .unwrap()
+            .with_cadence(cadence)
+            .with_scene(WALL_SUMS)
+            .with_exposure(Exposure {
+                value: std::sync::Arc::new(AtomicU32::new(1600)),
+                reference: 1600,
+                shutter: true,
+            })
+            .unwrap();
+        let mut h = TestHost::new();
+        write(&mut stats, &mut h, BASE + ZONE_SUMS, 0x4000);
+        write(&mut stats, &mut h, BASE + CONTROL, START);
+        advance(&mut stats, &mut h, 1000);
+        assert_eq!((stats.state.frames, word(&h, 0x4000)), (1, WALL_SUMS[0]));
+        write(&mut gpio, &mut h, GPIO + 0x100, 0x0020_0020);
+        advance(&mut stats, &mut h, 2000);
+        advance(&mut stats, &mut h, 3000);
+        assert_eq!(stats.state.frames, 1);
+        write(&mut gpio, &mut h, GPIO + 0x100, 0x0020_0000);
+        advance(&mut stats, &mut h, 4000);
+        assert_eq!(
+            (stats.state.frames, word(&h, 0x4000)),
+            (2, 3 * WALL_SUMS[0])
+        );
+        advance(&mut stats, &mut h, 5000);
+        assert_eq!((stats.state.frames, word(&h, 0x4000)), (3, WALL_SUMS[0]));
     }
 
     #[test]
@@ -1305,6 +1388,7 @@ mod tests {
                 .with_exposure(Exposure {
                     value: value.clone(),
                     reference: 1566,
+                    shutter: false,
                 })
                 .unwrap();
             let mut h = TestHost::new();
@@ -1328,7 +1412,8 @@ mod tests {
                 .unwrap()
                 .with_exposure(Exposure {
                     value,
-                    reference: 1566
+                    reference: 1566,
+                    shutter: false,
                 })
                 .is_err()
         );
@@ -1388,10 +1473,11 @@ mod tests {
         write(&mut stats, &mut h, BASE + ENABLE, 0x3ff_03ff);
         h.now = 1500;
         write(&mut stats, &mut h, BASE + CONTROL, START);
-        assert_eq!(stats.next_deadline(0), Some(2000));
-        advance(&mut stats, &mut h, 1999);
+        // The frame of 1000..2000 was under way; the next one is reported.
+        assert_eq!(stats.next_deadline(0), Some(3000));
+        advance(&mut stats, &mut h, 2999);
         assert_eq!(read(&mut stats, &mut h, BASE + STATUS), 0);
-        advance(&mut stats, &mut h, 2000);
+        advance(&mut stats, &mut h, 3000);
         assert_eq!(read(&mut stats, &mut h, BASE + STATUS), 0x3ff);
         assert!(stats.state.line);
         // 0xc36280: write the status back to clear it.
@@ -1399,16 +1485,21 @@ mod tests {
         assert_eq!(read(&mut stats, &mut h, BASE + STATUS), 0);
         assert!(!stats.state.line);
         let saved = stats.save();
-        advance(&mut stats, &mut h, 4500);
+        advance(&mut stats, &mut h, 5500);
         assert_eq!(stats.state.frames, 2);
         stats.restore(&saved).unwrap();
-        assert_eq!(stats.next_deadline(0), Some(3000));
+        assert_eq!(stats.next_deadline(0), Some(4000));
         // 0xc365a8: stop, then the handshakes.
         write(&mut stats, &mut h, BASE, 0);
         assert_eq!(read(&mut stats, &mut h, BASE), 1);
         assert_eq!(read(&mut stats, &mut h, BASE + STATE) & 0x10000, 0x10000);
         write(&mut stats, &mut h, BASE + CONTROL, 0);
         assert_eq!(stats.next_deadline(0), None);
+        // A start on a frame tick measures the frame that begins there.
+        h.now = 6000;
+        write(&mut stats, &mut h, BASE + CONTROL, START);
+        assert_eq!(stats.next_deadline(0), Some(7000));
+        write(&mut stats, &mut h, BASE + CONTROL, 0);
         assert_eq!(read(&mut stats, &mut h, BASE + 0x1b8), 0x3f48_0000);
         let mut cx = h.cx();
         stats.write(&mut cx, BASE + STATE, 4, 0);
@@ -1505,6 +1596,7 @@ mod tests {
             .with_exposure(Exposure {
                 value: integration.clone(),
                 reference: 1566,
+                shutter: false,
             })
             .unwrap()
             .with_buffer(0x1d0, &[10, 20, 30, 40])

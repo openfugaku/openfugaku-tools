@@ -1523,6 +1523,9 @@ pub struct RegisterBlock {
     /// Command writes that set a field of a status word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<RegisterBlockCommand>,
+    /// Status fields that follow a request field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followers: Vec<RegisterBlockFollower>,
     /// Declared size.
     pub size: u64,
 }
@@ -1542,6 +1545,24 @@ pub struct RegisterFixedWord {
     pub offset: u64,
     /// Value the word reads.
     pub value: u32,
+}
+
+/// Follower law of a register block: the `status` field reads set exactly
+/// while every bit of the `request` field is set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterBlockFollower"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct RegisterBlockFollower {
+    /// Field the firmware sets and clears.
+    pub request: RegisterIdleBits,
+    /// Field that follows it.
+    pub status: RegisterIdleBits,
 }
 
 /// Command law of a register block: writing exactly `value` to `word` sets
@@ -1757,6 +1778,24 @@ pub struct JpegCodec {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareH264Encoder"))]
 pub struct H264Encoder {
+    /// Declared base.
+    pub base: u64,
+    /// Declared basis.
+    pub basis: String,
+    /// Interrupt line of the completion status.
+    pub irq_route: u32,
+    /// Time from a start to the completion of its run, in device ticks.
+    pub run_ticks: u64,
+    /// Declared size.
+    pub size: u64,
+}
+
+/// X-Processor Pro H.264 codec with bitstream banks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareAvcCodec"))]
+pub struct AvcCodec {
     /// Declared base.
     pub base: u64,
     /// Declared basis.
@@ -2134,6 +2173,9 @@ pub struct RegisterLayouts {
     /// Declared X-Processor Pro movie H.264 encoder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub h264_encoder: Option<H264Encoder>,
+    /// Declared X-Processor Pro H.264 codec with bitstream banks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avc_codec: Option<AvcCodec>,
     /// Declared HDMI transmitter without a sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_tx: Option<HdmiTransmitter>,

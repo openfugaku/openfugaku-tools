@@ -387,6 +387,7 @@ fn block_register_layouts(
                 idle_bits,
                 fixed_words,
                 commands,
+                followers,
                 frames,
                 job,
                 basis,
@@ -417,6 +418,7 @@ fn block_register_layouts(
                         job,
                         fixed_words: fixed_words.clone(),
                         commands: commands.clone(),
+                        followers: followers.clone(),
                         size: block.size,
                     },
                 ));
@@ -670,6 +672,15 @@ fn block_register_layouts(
             }
             BlockDevice::H264Encoder { run_ticks, basis } => {
                 maps.h264_encoder = Some(H264Encoder {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    run_ticks: *run_ticks,
+                    size: block.size,
+                });
+            }
+            BlockDevice::AvcCodec { run_ticks, basis } => {
+                maps.avc_codec = Some(AvcCodec {
                     base: block.base,
                     basis: basis.clone(),
                     irq_route: first_irq(block).unwrap_or_default() as u32,
@@ -1068,6 +1079,9 @@ fn serial_nodes(
     if let Some(stepper) = &reset.stepper_driver {
         claim(stepper.port, "stepper driver")?;
     }
+    if let Some(stabilizer) = &reset.stabilizer {
+        claim(stabilizer.port, "stabilizer")?;
+    }
     // A stepper driver behind a chip select shares its port with that port's peer.
     let shared = |port: u64| {
         reset
@@ -1093,9 +1107,6 @@ fn serial_nodes(
         if !shared(idle.port) {
             claim(idle.port, "idle serial")?;
         }
-    }
-    if let Some(stabilizer) = &reset.stabilizer {
-        claim(stabilizer.port, "stabilizer")?;
     }
     if !extra.is_empty() && reset.sub_cpu.is_none() {
         return Err("sub-CPU registers require a declared sub-CPU".into());
@@ -1419,10 +1430,14 @@ fn nodes(
     }
     let image = reset.live_view_image.as_ref();
     if let Some(image) = image
-        && !maps
-            .register_blocks
-            .iter()
-            .any(|block| block.base == image.unit && block.frames.is_some())
+        && std::iter::once(image.unit)
+            .chain(image.movie_unit)
+            .any(|unit| {
+                !maps
+                    .register_blocks
+                    .iter()
+                    .any(|block| block.base == unit && block.frames.is_some())
+            })
     {
         return Err("the live-view image unit must be a register block with frames".into());
     }
@@ -1486,6 +1501,13 @@ fn nodes(
                 "word": c.word, "value": c.value, "status": c.status, "mask": c.mask, "state": c.state,
             }))
             .collect::<Vec<_>>());
+        model["followers"] = json!(
+            block
+                .followers
+                .iter()
+                .map(|f| json!({ "request": bits(&f.request), "status": bits(&f.status) }))
+                .collect::<Vec<_>>()
+        );
         if let Some(development) = development {
             let law = if block.base == development.developer {
                 let mut law = json!({ "law": "develop", "profile": development.profile,
@@ -1522,7 +1544,9 @@ fn nodes(
                 model["work"] = law;
             }
         }
-        if let Some(image) = image.filter(|image| image.unit == block.base) {
+        if let Some(image) =
+            image.filter(|image| image.unit == block.base || image.movie_unit == Some(block.base))
+        {
             model["live_view_image"] =
                 json!({ "lines": image.lines, "ycbcr": image.ycbcr, "scene": image.scene });
             if let Some(film) = &image.film {
@@ -1616,6 +1640,15 @@ fn nodes(
             "h264-encoder".into(),
             json!({
                 "kind": "h264", "base": codec.base, "irq": codec.irq_route,
+                "run_ticks": codec.run_ticks,
+            }),
+        );
+    }
+    if let Some(codec) = &maps.avc_codec {
+        node(
+            "avc-codec".into(),
+            json!({
+                "kind": "avc", "base": codec.base, "irq": codec.irq_route,
                 "run_ticks": codec.run_ticks,
             }),
         );
@@ -1793,6 +1826,15 @@ fn nodes(
                     .as_ref()
                     .and_then(|scene| scene.exposure.as_ref())
                     .map(|e| json!([e.select, e.low, e.high])),
+                "shutter": reset
+                    .zone_statistics
+                    .as_ref()
+                    .and_then(|scene| scene.exposure.as_ref()?.sensor.as_ref())
+                    .map(|s| json!([s.low, s.high, s.synchronized_steps, s.frame_lines])),
+                "free_running": reset
+                    .imaging_frames
+                    .as_ref()
+                    .and_then(|frames| frames.free_running.as_ref()),
             }),
         );
     } else if reset.sensor_frame.is_some() {
@@ -1807,6 +1849,11 @@ fn nodes(
                     .map(|s| json!([s.status_bit / 8, s.irq_route])).collect::<Vec<_>>(),
                 "period_ticks": frame_period(sync.period_ticks),
                 "reads_set_after_clear": sync.reads_set_after_clear,
+                "display_pulse": reset
+                    .imaging_frames
+                    .as_ref()
+                    .and_then(|frames| frames.display_pulse.as_ref())
+                    .map(|pulse| json!([pulse.bank, pulse.pin, pulse.irq_route])),
             }),
         );
     }
@@ -1866,28 +1913,6 @@ fn nodes(
             }),
         );
     }
-    if let Some(stabilizer) = &reset.stabilizer {
-        stabilizer.validate()?;
-        let replies = stabilizer
-            .replies
-            .iter()
-            .map(|&(id, data)| {
-                Ok::<_, String>((
-                    u32::try_from(id).map_err(|error| error.to_string())?,
-                    u16::try_from(data).map_err(|error| error.to_string())?,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        node(
-            "stabilizer".into(),
-            json!({
-                "kind": "stabilizer", "port": stabilizer.port,
-                "replies": replies, "power": stabilizer.power, "ready": stabilizer.ready,
-                "line": stabilizer.line, "ready_ticks": stabilizer.ready_ticks,
-                "release_ticks": stabilizer.release_ticks, "poll_ticks": stabilizer.poll_ticks,
-            }),
-        );
-    }
     if let Some(shutter) = &reset.shutter {
         node(
             "shutter".into(),
@@ -1944,6 +1969,34 @@ fn nodes(
         node(
             "pulse-pads".into(),
             json!({ "kind": "pulse-pads", "outputs": pads.outputs }),
+        );
+    }
+    if let Some(stabilizer) = &reset.stabilizer {
+        stabilizer.validate()?;
+        node(
+            "stabilizer".into(),
+            json!({
+                "kind": "stabilizer", "port": stabilizer.port, "replies": stabilizer.replies,
+                "power": stabilizer.power, "ready": stabilizer.ready,
+                "line": stabilizer.line, "ready_ticks": stabilizer.ready_ticks,
+                "release_ticks": stabilizer.release_ticks,
+                "poll_ticks": stabilizer.poll_ticks,
+                "loader": stabilizer.loader.as_ref().map(|loader| json!({
+                    "select": loader.select, "busy_ticks": loader.busy_ticks,
+                    "regions": loader.regions,
+                })),
+            }),
+        );
+    }
+    if let Some(programmer) = &reset.serial_programmer {
+        node(
+            "serial-programmer".into(),
+            json!({
+                "kind": "serial-programmer", "port": programmer.port, "irq": programmer.irq,
+                "fifo": programmer.fifo, "bit_ticks": programmer.bit_ticks,
+                "reset": programmer.reset, "boot": programmer.boot,
+                "blocks": programmer.blocks, "reply_ticks": programmer.reply_ticks,
+            }),
         );
     }
     if let Some(keys) = &reset.key_lines {
@@ -2377,7 +2430,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_declared_register_jobs_override_completion() {
+    fn only_the_declared_register_jobs_override_completion() {
         let assets = assets();
         for configuration in ["x100f-212", "xt20-211"] {
             let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
@@ -2405,6 +2458,7 @@ mod tests {
                 overrides,
                 BTreeMap::from([
                     (0xfff7_0000, "clear_start_on_status"),
+                    (0xfffc_4000, "clear_start_on_status"),
                     (0xfffe_0000, "hold_irq_until_reset"),
                 ]),
                 "{configuration}"
@@ -3098,7 +3152,11 @@ mod tests {
             named("imaging")["model"]["integration"],
             json!([4, 0x1d, 0x1e])
         );
-        assert_eq!(named("statistics")["model"]["exposure_reference"], 3207);
+        assert_eq!(
+            named("imaging")["model"]["shutter"],
+            json!([7, 8, 991, 476])
+        );
+        assert_eq!(named("statistics")["model"]["exposure_reference"], 7771);
     }
 
     #[test]

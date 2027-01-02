@@ -32,9 +32,10 @@
         "mask": 1,
         "offset": 60
       },
+      "completion": "clear_start_on_status",
       "ticks": 144000
     },
-    "basis": "Still development engine of X-T20 2.11 (step marker 0x06023310): started by +0x00 bit 0, finishes with status +0x3c bit 0 and interrupt 132; +0x00 bit 28 and +0x3c bit 20 read set when idle. run ticks are xpro-lab's 3 ms engine step; no data moves.",
+    "basis": "Still development engine of X-T20 2.11 (step marker 0x06023310): started by +0x00 bit 0, finishes with status +0x3c bit 0 and interrupt 132; +0x00 bit 28 and +0x3c bit 20 read set when idle. run ticks are xpro-lab's 3 ms engine step; no data moves. The start bit is declared to clear when a step finishes: X-H1 2.15 0x179b590, and the same code in X-T20 2.11 and X-T2 4.41, resets the block by writing +0x00 back with only bit 28 cleared, and nothing ever clears bit 0. Inferred from that code, not measured.",
     "order": 32
   }
 }

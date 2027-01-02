@@ -185,13 +185,13 @@ pub struct Definition {
     /// `xpp_storage`, `xpp_reset_gates` and the GPIO banks.
     #[serde(default)]
     pub xpp_lens: Option<XppLens>,
-    /// In-body stabilizer controller on a second X-Processor Pro serial
-    /// port, sharing the lens's word-frame and read-session link.
-    #[serde(default)]
-    pub xpp_stabilizer: Option<XppStabilizer>,
     /// Shutter motor and position sensors on the GPIO banks.
     #[serde(default)]
     pub xpp_shutter: Option<XppShutter>,
+    /// In-body stabilizer on an X-Processor Pro serial port and its ready
+    /// line; requires `xpp_storage`, `xpp_reset_gates` and the GPIO banks.
+    #[serde(default)]
+    pub xpp_stabilizer: Option<XppStabilizer>,
     /// Keys on external interrupt lines: (line, bank, pin) and the poll period.
     #[serde(default)]
     pub xpp_key_lines: Option<XppKeyLines>,
@@ -803,22 +803,6 @@ pub struct XppLens {
     pub poll_ticks: u64,
 }
 
-/// In-body stabilizer controller behind one X-Processor Pro serial port:
-/// its power output, ready pad, external interrupt line and declared delays.
-/// It shares the lens's word-frame link but has no information page.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct XppStabilizer {
-    pub port: u64,
-    pub replies: Vec<(u32, u16)>,
-    pub power: (usize, usize, usize),
-    pub ready: (usize, usize),
-    pub line: usize,
-    pub ready_ticks: u64,
-    pub release_ticks: u64,
-    pub poll_ticks: u64,
-}
-
 /// Shutter: the motor pins' mode register (bank, register) and pins, the
 /// sensor inputs (bank, pin), their external interrupt line, the sensor
 /// levels in the order the motor reaches them and the declared ticks.
@@ -857,6 +841,22 @@ pub struct XppStepperMotor {
     /// the lower position below which it falls.
     #[serde(default)]
     pub home: Option<(usize, usize, usize, i64, i64)>,
+}
+
+/// In-body stabilizer: its serial port and command replies, the body's power
+/// output (bank, register, bit), the ready pin (bank, pin), its external
+/// interrupt line and the declared ticks.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct XppStabilizer {
+    pub port: u64,
+    pub replies: Vec<(u32, u16)>,
+    pub power: (usize, usize, usize),
+    pub ready: (usize, usize),
+    pub line: usize,
+    pub ready_ticks: u64,
+    pub release_ticks: u64,
+    pub poll_ticks: u64,
 }
 
 /// Keys whose GPIO inputs also reach external interrupt lines.
@@ -948,6 +948,9 @@ pub struct XppRegisterBlock {
     /// Commands that set a field of a status word.
     #[serde(default)]
     pub commands: Vec<XppBlockCommand>,
+    /// Status fields that follow a request field.
+    #[serde(default)]
+    pub followers: Vec<XppBlockFollower>,
     /// The block's job converts audio samples, as the X-T3 5.11 audio format
     /// converter 0xfffa8000 does (opt-in, needs the job; see
     /// [`fujimod_emulator_xpp::blocks::AUDIO_CONTROL`]). Off, the job only
@@ -966,6 +969,15 @@ pub struct XppBlockCommand {
     pub status: u64,
     pub mask: u32,
     pub state: u32,
+}
+
+/// Status that follows a request: the `status` (offset, mask) field reads set
+/// while the `request` field is set.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct XppBlockFollower {
+    pub request: (u64, u32),
+    pub status: (u64, u32),
 }
 
 /// Job law of a register block: (offset, mask) of the start bit, of the

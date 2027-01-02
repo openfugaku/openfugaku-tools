@@ -91,7 +91,7 @@
               },
               "ticks": 100000
             },
-            "basis": "X-H1 2.15 polls +0x000 of the window at 0xfffd5000 on the stock path. The strict emulator stops at the first such read as unowned MMIO; the discovery run shows the read returns 0 on every poll (about 163 M reads of +0x000, one 0 write to +0x000), and nothing else in the window is touched. The window is the playback display engine that the X-T20 2.11 and X-T2 4.41 bodies declare at the same address, and this model takes their register law: bit 31 of +0x000 declared ready, bit 0 starts a scanout, completion is status +0x064 bit 0 after one declared 100000-tick job. That the X-H1 driver shares this law is inferred from the same window and the same poll, not measured. Bases, queue and scanout addresses are not modelled, and the real latency is not measured.",
+            "basis": "X-H1 2.15 polls +0x000 of the window at 0xfffd5000 on the stock path. The strict emulator stops at the first such read as unowned MMIO; the discovery run shows the read returns 0 on every poll (about 163 M reads of +0x000, one 0 write to +0x000), and nothing else in the window is touched. The window is the playback display engine that the X-T20 2.11 and X-T2 4.41 bodies declare at the same address, and this model takes their register law: bit 31 of +0x000 declared ready, bit 0 starts a scanout, completion is status +0x064 bit 0 after one declared 100000-tick job. The X-H1 2.15 driver uses the same registers: 0xc81d00 configures the playback display engine at 0xfffd5000 and registers 0xc81c44 for source 0x43 (GIC line 143) with the queue at 0x121d1d0, the same register use as X-T20 2.11 0xc542d8 and 0xc5421c. +0x000 bit 31 is ready and bit 0 starts a scanout; +0x008/+0x00c are the luma/chroma bases, +0x010 the width, +0x014 the pitch and +0x018 the height in bits 16..31. The handler reads the completion status +0x060 (bits 8/4/0), writes it to +0x064 and calls the queued callback; +0x068 is the final control. The queue is guest RAM, not modeled here. The job is one declared 100000-tick completion per start with status +0x064 bit 0; the real latency is not measured.",
             "order": 1001
           }
         },
@@ -142,6 +142,10 @@
             "rest_phase": 3
           }
         }
+      ],
+      "limits": [
+        "Command dials, X-H1 2.15: 0xcd40a8 forms 2*A+B from GPIO bank 1 pins 2/3 and 4/5 for the four descriptors at 0x10de75c, and one full Gray cycle is one step (tables 0x10de860 and 0x10de844 count only the change out of 0). Pins 2/3 post physical keys 0x97 and 0x98, which the event table turns into CMD_RIGHT and CMD_LEFT; pins 4/5 post 0x99 and 0x9a, CMD2_L and CMD2_R. The rear pair is therefore declared as pins 3, 2, so a positive step is CMD_RIGHT. Rest phase 3 is measured: both pairs are high in the bank 1 word 0x10bc of the 2.14 power-on snapshot. The edge pace is the X-T20's, and steps per detent are not measured. Which pair is the front dial follows the X-T20 and X-T3 key names.",
+        "Command dial presses, X-H1 2.15: the scanner callbacks 0xcd0848 (CMD_PUSH) and 0xcd0810 (CMD2_PUSH) read GPIO 0 pin 13 and GPIO 2 pin 2, active low, while the same dial is not turning. Both pins are high in the 2.14 power-on snapshot."
       ]
     }
   },
@@ -392,7 +396,7 @@
           "kind": "gpio",
           "port": 0,
           "pin": 13,
-          "active_level": true
+          "active_level": false
         }
       ]
     },
@@ -404,7 +408,7 @@
           "kind": "gpio",
           "port": 2,
           "pin": 2,
-          "active_level": true
+          "active_level": false
         }
       ]
     },

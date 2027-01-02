@@ -24,6 +24,9 @@
 //! endpoint is modeled and the driver takes its timeout path. GFX 50R 3.11
 //! 0xa9c44c runs the same wait and takes its link-down return.
 //!
+//! X-H1 2.15 0x1a50b90 sets +0x2c0 bit 9 when a 4K movie recording starts and
+//! never clears it. What the bit controls is not known; nothing reads it back.
+//!
 //! +0x08 holds the polarity of the sixteen external interrupt lines: bit n
 //! set inverts line n (0xc694d4). Line n is interrupt 151 + n (0xc5cfd4 maps
 //! interrupt rows to lines). [`ExternalLines`] drives the interrupt of each
@@ -41,9 +44,9 @@ use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
-const WORDS: [u64; 26] = [
+const WORDS: [u64; 27] = [
     0x08, 0x14, 0x1c, 0x20, 0x24, 0x6c, 0x70, 0x88, 0x8c, 0x9c, 0xc4, 0xcc, 0x100, 0x10c, 0x110,
-    0x118, 0x11c, 0x200, 0x204, 0x208, 0x218, 0x21c, 0x220, 0x224, 0x228, 0x2c4,
+    0x118, 0x11c, 0x200, 0x204, 0x208, 0x218, 0x21c, 0x220, 0x224, 0x228, 0x2c0, 0x2c4,
 ];
 /// X-T2 4.41 (USB 3.0) start-up 0x157d41c also sets +0x11c bit 10 and drives a
 /// request/acknowledge PHY register port: +0x110 bits 25:10 carry a 16-bit

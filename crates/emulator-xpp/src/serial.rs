@@ -33,6 +33,10 @@
 //! the byte-frame peer only for 8-bit transfers and the register-file peer
 //! only for 16-bit transfers.
 //!
+//! A byte-frame peer may instead sit behind a GPIO chip-select output, when
+//! other parts share its port. It answers only while that output is at its
+//! active level; otherwise the port behaves as if no peer were attached.
+//!
 //! A port may instead be declared idle, with nothing attached: the receive
 //! line stays high, so the word read back from +0x60 after each send is 0xff.
 use fujimod_emulator_devices::{Cx, Device};
@@ -279,7 +283,6 @@ pub enum Peer {
     },
 }
 
-/// Discovery endpoint with immediate completion and fixed receive words.
 /// GPIO output pad that selects a byte-frame peer; wiring, not checkpoint state.
 #[derive(Clone)]
 pub struct SelectPad {
@@ -297,6 +300,7 @@ impl SelectPad {
     }
 }
 
+/// Discovery endpoint with immediate completion and fixed receive words.
 pub struct DiscoveryPort {
     base: u64,
     registers: Vec<u32>,

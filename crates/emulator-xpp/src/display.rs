@@ -24,8 +24,8 @@
 //! index order over the video layer, or over black without it.
 //!
 //! The same routine copies the video layer's words: shadow +0x10 to the
-//! format at +0x010, +0x3c to the size at +0x02c and +0x40 to the buffer at
-//! +0x030. The camera holds format 0x333, size 720 x 480 and the live-view
+//! format at +0x010, +0x38 to the origin (`x << 16 | y`) at +0x028, +0x3c to
+//! the size at +0x02c and +0x40 to the buffer at +0x030. The camera holds format 0x333, size 720 x 480 and the live-view
 //! buffer 0xa7d6000 there in REC, with +0x000 = 0x1010105.
 //!
 //! +0x000 bit 0 enables the video plane and bit 2 the OSD layer group. The

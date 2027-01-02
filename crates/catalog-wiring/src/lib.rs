@@ -2055,9 +2055,9 @@ mod tests {
 
     #[test]
     fn xh1_power_on_dial_presses_read_released() {
-        // The rear and front command dial presses are active-high contacts:
-        // released they read low, so a press is the rising edge. A snapshot
-        // that starts them high makes the press produce only the release edge.
+        // The scanner callbacks for the rear and front command dial presses
+        // report a press when the pin reads low, and both pins read high in
+        // the measured power-on snapshot.
         let run: serde_json::Value = serde_json::from_str(include_str!(
             "../../../configurations/emulator/xh1-215/run.json"
         ))
@@ -2091,11 +2091,11 @@ mod tests {
             };
             assert_eq!(
                 (*found_port, *found_pin, *active_level),
-                (port, pin, true),
+                (port, pin, false),
                 "{id}"
             );
             let word = levels[usize::from(port)].as_u64().unwrap();
-            assert_eq!(word >> pin & 1, 0, "{id} pin {pin} reads asserted at rest");
+            assert_eq!(word >> pin & 1, 1, "{id} pin {pin} reads asserted at rest");
         }
     }
 

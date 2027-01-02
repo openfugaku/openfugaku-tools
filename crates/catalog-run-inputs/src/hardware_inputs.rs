@@ -625,6 +625,120 @@ pub struct PulsePadsInput {
     pub outputs: Vec<(u64, u64, u64, u64)>,
 }
 
+/// The in-body stabilizer on its serial port: its ready line falls a declared
+/// delay after the body turns the stabilizer's power output on, and it
+/// answers the link's word frames.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStabilizerInput"))]
+pub struct StabilizerInput {
+    /// Declared basis.
+    pub basis: String,
+    /// External interrupt line of the ready pin.
+    pub line: u64,
+    /// Ticks between samples of the body's power output.
+    pub poll_ticks: u64,
+    /// The body's power output: bank, register and bit.
+    pub power: (u64, u64, u64),
+    /// Ready pin: bank and pin.
+    pub ready: (u64, u64),
+    /// Ticks from power-on until the stabilizer pulls the ready line low.
+    pub ready_ticks: u64,
+    /// Ticks from command 0xc0 until the stabilizer releases the ready line.
+    pub release_ticks: u64,
+    /// Serial port base of the link.
+    pub port: u64,
+    /// Command replies, as command and data pairs.
+    pub replies: Vec<(u64, u64)>,
+    /// The flash loader a firmware update talks to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<StabilizerInputLoader>,
+}
+
+impl StabilizerInput {
+    /// Check the declared pads, line and delays before board construction.
+    pub fn validate(&self) -> Result<(), String> {
+        let (bank, register, bit) = self.power;
+        let (ready_bank, pin) = self.ready;
+        if bank >= 16 || register >= 5 || bit >= 16 || ready_bank >= 16 || pin >= 16 {
+            return Err("stabilizer pad is outside the X-Processor Pro bank range".into());
+        }
+        if self.line >= 16 {
+            return Err("stabilizer line is outside the external interrupt lines".into());
+        }
+        if [self.ready_ticks, self.release_ticks, self.poll_ticks].contains(&0) {
+            return Err("stabilizer delays must be positive".into());
+        }
+        for &(id, data) in &self.replies {
+            if id >= 0x200 || data > u64::from(u16::MAX) {
+                return Err(format!("stabilizer reply {id:#x} is out of range"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The stabilizer's flash loader, which power applied while the body's
+/// boot-select output is high starts in place of the application.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStabilizerInputLoader"))]
+pub struct StabilizerInputLoader {
+    /// Declared basis.
+    pub basis: String,
+    /// The body's boot-select output: bank, register and bit.
+    pub select: (u64, u64, u64),
+    /// Ticks the ready line stays low after each loader step.
+    pub busy_ticks: u64,
+    /// Flash regions the loader programs.
+    pub regions: Vec<StabilizerInputRegion>,
+}
+
+/// A flash microcontroller behind a UART, which a firmware update programs
+/// in its serial programming mode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetSerialProgrammer"))]
+pub struct SerialProgrammer {
+    /// Declared basis.
+    pub basis: String,
+    /// UART register base.
+    pub port: u64,
+    /// UART interrupt line.
+    pub irq: u64,
+    /// UART FIFO depth in characters.
+    pub fifo: u64,
+    /// Ticks of one bit at divisor 1.
+    pub bit_ticks: u64,
+    /// Reset output of the body, active high: bank and pin.
+    pub reset: (u64, u64),
+    /// Output that selects programming mode when reset is released: bank and
+    /// pin.
+    pub boot: (u64, u64),
+    /// Flash size in blocks of 1 KiB.
+    pub blocks: u64,
+    /// Ticks from the end of a frame to the start of its reply.
+    pub reply_ticks: u64,
+}
+
+/// One flash region of the stabilizer, in blocks of 2 KiB.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStabilizerInputRegion"))]
+pub struct StabilizerInputRegion {
+    /// Address the write session names.
+    pub address: u64,
+    /// Number of 2 KiB blocks.
+    pub blocks: u64,
+    /// Region selector of the read command, for a region the body reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<u64>,
+}
+
 /// Keys whose GPIO inputs also reach external interrupt lines.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -740,8 +854,47 @@ pub struct CountdownDial {
 pub struct ImagingFramesInput {
     /// Declared basis.
     pub basis: String,
-    /// Frame period in device ticks.
+    /// Frame period in device ticks while the display paces the sensor.
     pub period_ticks: u64,
+    /// Timing words of a sensor that runs free of the display, as in movie
+    /// modes; without them the declared period always holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_running: Option<FreeRunningSensor>,
+    /// The display's frame pulse, which a pad can withhold from the sensor to
+    /// lengthen its frames; without it the sensor gets every pulse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_pulse: Option<DisplayPulse>,
+}
+
+/// The display's frame pulse on its way to the sensor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetDisplayPulse"))]
+pub struct DisplayPulse {
+    /// GPIO bank of the pad.
+    pub bank: u16,
+    /// Pin of the pad in its bank.
+    pub pin: u16,
+    /// Edge interrupt line that every pulse raises.
+    pub irq_route: u32,
+}
+
+/// Imaging control words that time a free-running sensor: a frame lasts the
+/// clocks of a line times its lines.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetFreeRunningSensor"))]
+pub struct FreeRunningSensor {
+    /// Offset of the word whose bit 0 is set while the display paces the sensor.
+    pub synchronize: u16,
+    /// Offset of the clocks in a line.
+    pub line_clocks: u16,
+    /// Offset of the lines in a frame.
+    pub lines: u16,
+    /// Clock rate of the sensor timing in hertz.
+    pub hertz: u64,
 }
 
 /// Instruction throughput of each core against the tick clock.
@@ -1642,6 +1795,29 @@ pub struct ZoneExposure {
     pub high: u16,
     /// Value at which the declared zone sums hold.
     pub reference: u32,
+    /// The pair is an image sensor's gain code, and light also follows the
+    /// shutter pair; without it the pair itself is the integration value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor: Option<SensorShutter>,
+}
+
+/// Shutter registers of an image sensor whose exposure pair is a gain code.
+/// One shutter step is two sensor lines. The value is sixteenths of an
+/// exposed step times the gain: (steps of the frame less the shutter pair, at
+/// least one) * 16 * 4096 / (4096 - gain code).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SensorShutter {
+    /// Register holding the low byte of the step the exposure starts at.
+    pub low: u16,
+    /// Register holding the high byte.
+    pub high: u16,
+    /// Shutter steps of a frame that follows the display's frame sync.
+    pub synchronized_steps: u16,
+    /// Offset of the imaging control word whose low 14 bits are the frame's
+    /// sensor lines. A shorter frame than the synchronized one runs freely.
+    pub frame_lines: u16,
 }
 
 /// Declared uniform image a live-view output unit writes at each frame.
@@ -1654,6 +1830,10 @@ pub struct LiveViewImage {
     pub basis: String,
     /// Base of the live-view output unit.
     pub unit: u64,
+    /// Base of a second output unit that writes the same picture at its own
+    /// size, for the movie encoder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie_unit: Option<u64>,
     /// Lines written to each buffer.
     pub lines: u32,
     /// Luma, blue-difference and red-difference value of every pixel.
@@ -2268,59 +2448,6 @@ pub struct CaptureInputs {
     pub basis: String,
 }
 
-/// Declared in-body stabilizer controller behind one X-Processor Pro
-/// serial port: its power output, ready pad and external interrupt line,
-/// declared delays and optional command replies.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ResetStabilizer"))]
-pub struct StabilizerInputs {
-    /// Declared basis.
-    pub basis: String,
-    /// Serial port base address.
-    pub port: u64,
-    /// GPIO output the body powers the controller with: bank, register, bit.
-    pub power: (u64, u64, u64),
-    /// Ready input pad the controller drives: bank, pin.
-    pub ready: (u64, u64),
-    /// External interrupt line the ready pad reaches.
-    pub line: u64,
-    /// Guest ticks from power-on until the ready pad goes low.
-    pub ready_ticks: u64,
-    /// Guest ticks after command 0xc0 until the ready pad goes high again.
-    pub release_ticks: u64,
-    /// Guest ticks between power-output samples.
-    pub poll_ticks: u64,
-    /// Reply data as (decimal link command id, 16-bit data) pairs;
-    /// unlisted commands answer 0.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub replies: Vec<(u64, u64)>,
-}
-
-impl StabilizerInputs {
-    /// Check the declared pads, line and delays before board construction.
-    pub fn validate(&self) -> Result<(), String> {
-        let (bank, register, bit) = self.power;
-        let (ready_bank, pin) = self.ready;
-        if bank >= 16 || register >= 5 || bit >= 16 || ready_bank >= 16 || pin >= 16 {
-            return Err("stabilizer pad is outside the X-Processor Pro bank range".into());
-        }
-        if self.line >= 16 {
-            return Err("stabilizer line is outside the external interrupt lines".into());
-        }
-        if [self.ready_ticks, self.release_ticks, self.poll_ticks].contains(&0) {
-            return Err("stabilizer delays must be positive".into());
-        }
-        for &(id, data) in &self.replies {
-            if id >= 0x200 || data > u64::from(u16::MAX) {
-                return Err(format!("stabilizer reply {id:#x} is out of range"));
-            }
-        }
-        Ok(())
-    }
-}
-
 /// Declared hardware reset facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2426,6 +2553,12 @@ pub struct HardwareReset {
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,
+    /// Declared in-body stabilizer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stabilizer: Option<StabilizerInput>,
+    /// Declared flash microcontroller a firmware update programs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_programmer: Option<SerialProgrammer>,
     /// Declared keys on external interrupt lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_lines: Option<KeyLinesInput>,
@@ -2456,9 +2589,6 @@ pub struct HardwareReset {
     /// Declared sub-CPU register file on a serial port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub_cpu: Option<SubCpuInputs>,
-    /// Declared in-body stabilizer controller on a XPP serial port.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stabilizer: Option<StabilizerInputs>,
     /// Declared USB port: the cable's VBUS pin and the link speed a host
     /// negotiates.
     #[serde(default, skip_serializing_if = "Option::is_none")]

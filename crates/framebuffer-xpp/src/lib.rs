@@ -9,6 +9,20 @@ pub const OSD_ENABLE: u32 = 1 << 2;
 pub const VIDEO_FORMAT: u64 = 0x010;
 pub const PACKED_422: u32 = 0x333;
 pub const OUTPUT_SIZE: u64 = 0x014;
+/// The part of the output that shows video, `x << 16 | y` and a size word;
+/// the output is black outside it. X-H1 2.15 programs the whole plane for
+/// photos and a centered 16:9 part for movies: 720 x 405 from line 37 on the
+/// rear screen, and 1280 x 720 from line 120 of the 1280 x 960 viewfinder,
+/// whose plane starts at line 54. Its live view fills only that part of the
+/// movie buffer. A size of 0, before the firmware programs it, hides nothing.
+pub const VIDEO_WINDOW_ORIGIN: u64 = 0x020;
+pub const VIDEO_WINDOW_SIZE: u64 = 0x024;
+/// The video plane's place on the output, `x << 16 | y`. The X-H1 2.15 commit
+/// 0xcef578 writes it with the plane's size and buffer: 0 on the rear screen,
+/// and 54 in the 1280 x 960 viewfinder, whose picture is 852 lines high, so
+/// the picture is centered. The horizontal half is read from the layout of
+/// the size word; only 0 has been seen in it.
+pub const VIDEO_ORIGIN: u64 = 0x028;
 pub const VIDEO_SIZE: u64 = 0x02c;
 pub const VIDEO_BUFFER: u64 = 0x030;
 /// OSD group mode, low 3 bits. X-T20 and X-T2 firmware write 1; the X-T20
@@ -25,19 +39,59 @@ pub const LAYER_SIZE: u64 = 0x220;
 pub const LAYER_BUFFER: u64 = 0x230;
 /// Window k's row skip in pixels: its rows are `width + skip` pixels apart.
 pub const ROW_SKIP: u64 = 0x320;
+/// The video plane's row skip in pixels, as `ROW_SKIP` is for the windows.
+/// The X-H1 2.15 shows its smaller viewfinder picture, 1088 columns of a
+/// 1280-column buffer, with skip 192. An X-H1 (2026-12-23) whose skip was
+/// cleared for that picture showed it scrambled into streaks.
+pub const VIDEO_ROW_SKIP: u64 = 0x06c;
+/// The video scaler: source steps per output pixel in 1/4096 (0 before the
+/// firmware programs it, read as 1:1), the first sample's phase in 1/128
+/// pixel, and the scaled plane's place on the output, each `x << 16 | y`.
+/// The X-T20 2.11 commit 0xca5b58 writes them with the plane's origin and
+/// size. The scaled plane ends with the last output pixel whose sample is
+/// inside the source. Rows are taken without interpolation, so the phase
+/// only counts for the plane's size.
+///
+/// `VIDEO_ORIGIN` counts source pixels, ahead of the scaler: on an X-H1
+/// 2.15 (2026-12-23) a plane at origin row 59 with step 0x1546 starts at
+/// output row 44, and rows 159 and 209 give about 115 and 155. The firmware
+/// itself puts a scaled plane's place in `VIDEO_PLACE` and leaves the origin
+/// at 0: while the X-H1 focuses, its 852-row viewfinder picture at row 54
+/// comes from 426 source rows that way.
+pub const VIDEO_STEP: u64 = 0x330;
+pub const VIDEO_PHASE: u64 = 0x334;
+pub const VIDEO_PLACE: u64 = 0x338;
+const UNITY_STEP: u32 = 0x1000;
+/// The widest shortened plane, and the most source pixels it may take per
+/// output row, that a camera showed steadily. An X-H1 2.15 rear screen
+/// (2026-12-28) shows 720 columns at step 0x2000 (1440 per row). Its
+/// viewfinder loses its place from row to row and shakes, OSD included, at
+/// 1280 columns and step 0x1544 (1701 per row, 2026-12-23), and in BOOST at
+/// 1088 columns and step 0x1549 (1447 per row, 2026-12-28), which is steady
+/// with BOOST off. What a smaller step does there is not known, so every
+/// shortened viewfinder plane is refused.
+const REDUCED_COLUMNS: u32 = 720;
+const REDUCED_ROW_PIXELS: u32 = 1440;
 
 pub const BASES: [u64; 2] = [0xfff59000, 0xfff64000];
 pub fn register_ranges(output: usize) -> Result<Vec<(u64, usize)>, String> {
     let b = *BASES.get(output).ok_or("Unknown XPP output")?;
-    Ok(vec![(b, 0x34), (b + 0x200, 0x40), (b + ROW_SKIP, 0x10)])
+    Ok(vec![
+        (b, 0x34),
+        (b + VIDEO_ROW_SKIP, 4),
+        (b + 0x200, 0x40),
+        (b + ROW_SKIP, 0x1c),
+    ])
 }
-pub const REGISTER_BYTES: usize = ROW_SKIP as usize + 0x10;
+pub const REGISTER_BYTES: usize = ROW_SKIP as usize + 0x1c;
 /// Bytes and geometry that determine the rendered pixels.
 #[derive(PartialEq)]
 pub struct Capture {
     width: u32,
     height: u32,
     video: Option<raster::Snapshot>,
+    /// The columns and rows that show video.
+    window: Option<[std::ops::Range<u32>; 2]>,
     layers: Vec<Layer>,
 }
 
@@ -61,6 +115,20 @@ impl Decoder<'_> {
     /// `(width, height)` of a size word, or `None` for unsupported bits.
     pub fn extent(word: u32) -> Option<(u32, u32)> {
         (word & 0xf000_f000 == 0).then_some(((word >> 16) + 1, (word & 0xfff) + 1))
+    }
+    /// One axis of the scaled video plane, `extent` source pixels long: its
+    /// first output pixel, the step and the output length.
+    fn scaled(&self, extent: u32, shift: u32) -> Option<(u32, u32, u32)> {
+        let half = |offset| self.word(offset) >> shift & 0xffff;
+        let step = match half(VIDEO_STEP) {
+            0 => UNITY_STEP,
+            step => step,
+        };
+        let origin = self.word(VIDEO_ORIGIN) >> shift & 0xffff;
+        let first = (origin * UNITY_STEP + step / 2) / step + half(VIDEO_PLACE);
+        let last = extent.checked_sub(1)? * UNITY_STEP;
+        let length = last.saturating_sub(half(VIDEO_PHASE) * 32) / step + 1;
+        (length <= 8192).then_some((first, step, length))
     }
     /// Whether the video plane is shown. A plane whose words are all zero
     /// (format, size and buffer) is not yet programmed: the firmware enables
@@ -154,28 +222,16 @@ impl Decoder<'_> {
             width: plan.width,
             height: plan.height,
             video: None,
+            window: None,
             layers: Vec::new(),
         };
-        if let Some((buffer, w, h)) = plan.video {
-            let plane = Plane {
-                address: 0,
-                stride: w * 2,
-                source_x: 0,
-                source_y: 0,
-                source_width: w,
-                source_height: h,
-                sampling: None,
-                work_x: 0,
-                work_y: 0,
-                work_width: w,
-                work_height: h,
-                order: PixelOrder::YyCbCr,
-                alpha: Default::default(),
-                plane_alpha: 255,
-                flip_x: false,
-                flip_y: false,
-                zebra: None,
-            };
+        if let Some(PlannedVideo {
+            buffer,
+            plane,
+            window,
+        }) = plan.video
+        {
+            capture.window = window;
             capture.video = Some(
                 raster::capture(
                     |offset, count| {
@@ -257,7 +313,50 @@ impl Decoder<'_> {
                 return Err(());
             }
             if committed {
-                planned_video = Some((buffer, w, h));
+                let skip = self.word(VIDEO_ROW_SKIP);
+                if self.word(VIDEO_ORIGIN) & 0xf000_f000 != 0 || skip & !0x3fff != 0 {
+                    return Err(());
+                }
+                let (work_x, step_x, work_width) = self.scaled(w, 16).ok_or(())?;
+                let (work_y, step_y, work_height) = self.scaled(h, 0).ok_or(())?;
+                if step_y > UNITY_STEP
+                    && (w > REDUCED_COLUMNS || w * step_y / UNITY_STEP > REDUCED_ROW_PIXELS)
+                {
+                    return Err(());
+                }
+                let window = if self.word(VIDEO_WINDOW_SIZE) == 0 {
+                    None
+                } else {
+                    let (x, y) = Self::extent(self.word(VIDEO_WINDOW_ORIGIN))
+                        .map(|(x, y)| (x - 1, y - 1))
+                        .ok_or(())?;
+                    let (w, h) = Self::extent(self.word(VIDEO_WINDOW_SIZE)).ok_or(())?;
+                    Some([x..x + w, y..y + h])
+                };
+                planned_video = Some(PlannedVideo {
+                    buffer,
+                    plane: Plane {
+                        address: 0,
+                        stride: (w + skip) * 2,
+                        source_x: 0,
+                        source_y: 0,
+                        source_width: w,
+                        source_height: h,
+                        sampling: (step_x != UNITY_STEP || step_y != UNITY_STEP)
+                            .then_some([step_x, step_y]),
+                        work_x,
+                        work_y,
+                        work_width,
+                        work_height,
+                        order: PixelOrder::YyCbCr,
+                        alpha: Default::default(),
+                        plane_alpha: 255,
+                        flip_x: false,
+                        flip_y: false,
+                        zebra: None,
+                    },
+                    window,
+                });
                 source = buffer;
             }
         }
@@ -303,9 +402,16 @@ pub struct Outline {
 struct Plan {
     width: u32,
     height: u32,
-    video: Option<(u64, u32, u32)>,
+    video: Option<PlannedVideo>,
     layers: Vec<PlannedLayer>,
     source: u64,
+}
+
+struct PlannedVideo {
+    buffer: u64,
+    plane: Plane,
+    /// The columns and rows that show video.
+    window: Option<[std::ops::Range<u32>; 2]>,
 }
 
 struct PlannedLayer {
@@ -342,6 +448,16 @@ impl Capture {
         }
         if let Some(video) = &self.video {
             raster::composite_snapshot(video, width, height, &mut rgba).map_err(|_| ())?;
+            if let Some([columns, rows]) = &self.window {
+                let row_bytes = width as usize * 4;
+                for (y, line) in (0..).zip(rgba.chunks_exact_mut(row_bytes)) {
+                    for (x, pixel) in (0..).zip(line.as_chunks_mut::<4>().0) {
+                        if !rows.contains(&y) || !columns.contains(&x) {
+                            *pixel = [0, 0, 0, 255];
+                        }
+                    }
+                }
+            }
         }
         // The video-only picture, restored under each window that covers a
         // lower one.
@@ -441,6 +557,171 @@ mod tests {
         // Map nibbles past window 3 are not modeled.
         let bad = [&windows[..], &[(WINDOW_ENABLE, 0x0004_0011)]].concat();
         assert_eq!(compose(&bad, &ram), Err(()));
+    }
+
+    #[test]
+    fn the_video_plane_sits_at_its_origin_over_black() {
+        // One white 2 x 1 video line on a 4 x 3 output, as the viewfinder
+        // centers a picture that is not as high as the panel.
+        let words = |origin| {
+            BTreeMap::from([
+                (CONTROL, VIDEO_ENABLE),
+                (OUTPUT_SIZE, 0x3_0002),
+                (VIDEO_FORMAT, PACKED_422),
+                (VIDEO_ORIGIN, origin),
+                (VIDEO_SIZE, 0x1_0000),
+                (VIDEO_BUFFER, 0x40),
+            ])
+        };
+        let compose = |origin| {
+            Decoder {
+                words: &words(origin),
+            }
+            .compose(|_, len| Ok([235, 235, 128, 128][..len].to_vec()))
+            .map(|frame| frame.unwrap().2.as_chunks::<4>().0.to_vec())
+        };
+        let (black, white) = ([0, 0, 0, 255], [255; 4]);
+        let at = |first: usize| {
+            let mut out = vec![black; 12];
+            out[first..first + 2].fill(white);
+            Ok(out)
+        };
+        assert_eq!(compose(0), at(0));
+        assert_eq!(compose(0x0_0001), at(4));
+        assert_eq!(compose(0x2_0002), at(10));
+        assert_eq!(compose(0x1000), Err(()));
+    }
+
+    #[test]
+    fn the_output_is_black_outside_the_video_window() {
+        // A white 2 x 4 plane on an output of its size.
+        let compose = |origin, size| {
+            Decoder {
+                words: &BTreeMap::from([
+                    (CONTROL, VIDEO_ENABLE),
+                    (OUTPUT_SIZE, 0x1_0003),
+                    (VIDEO_FORMAT, PACKED_422),
+                    (VIDEO_WINDOW_ORIGIN, origin),
+                    (VIDEO_WINDOW_SIZE, size),
+                    (VIDEO_SIZE, 0x1_0003),
+                    (VIDEO_BUFFER, 0x40),
+                ]),
+            }
+            .compose(|_, len| Ok([235, 235, 128, 128].repeat(len / 4)))
+            .map(|frame| {
+                let rgba = frame.unwrap().2;
+                rgba.chunks(4).map(|pixel| pixel[0]).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(compose(0, 0), Ok(vec![255; 8]));
+        assert_eq!(compose(0, 0x1_0003), Ok(vec![255; 8]));
+        assert_eq!(
+            compose(1, 0x1_0001),
+            Ok(vec![0, 0, 255, 255, 255, 255, 0, 0])
+        );
+        assert_eq!(compose(0x1_0000, 0x3), Ok([0, 255].repeat(4)));
+        assert_eq!(compose(0x1000, 0x1_0003), Err(()));
+    }
+
+    #[test]
+    fn the_scaler_shortens_the_video_plane_by_its_step() {
+        // A desqueeze on the two X-H1 2.15 outputs: 1.33x keeps 361 of 480
+        // and 641 of 852 rows.
+        let axis = |extent, step, phase, origin, place| {
+            Decoder {
+                words: &BTreeMap::from([
+                    (VIDEO_STEP, step),
+                    (VIDEO_PHASE, phase),
+                    (VIDEO_ORIGIN, origin),
+                    (VIDEO_PLACE, place),
+                ]),
+            }
+            .scaled(extent, 0)
+        };
+        // The rows an X-H1 2.15 showed on 2026-12-23: the origin counts
+        // source rows.
+        assert_eq!(axis(480, 0x1000_1546, 0x2c, 59, 0), Some((44, 0x1546, 361)));
+        assert_eq!(axis(480, 0x1000_1546, 0x2c, 78, 0), Some((59, 0x1546, 361)));
+        assert_eq!(
+            axis(852, 0x1000_1544, 0x30, 159, 0),
+            Some((120, 0x1544, 641))
+        );
+        // Its viewfinder while focusing: 426 rows stretched to 852 at row 54.
+        assert_eq!(axis(426, 0x1000_07fb, 0x44, 0, 54), Some((54, 0x7fb, 852)));
+        // Unprogrammed and 1:1 keep the size.
+        assert_eq!(axis(480, 0, 0, 0, 0), Some((0, 0x1000, 480)));
+        assert_eq!(axis(852, 0x1000_1000, 0, 54, 0), Some((54, 0x1000, 852)));
+
+        // Four gray rows at step 2 show rows 0 and 2, one row down.
+        let words = BTreeMap::from([
+            (CONTROL, VIDEO_ENABLE),
+            (OUTPUT_SIZE, 0x1_0003),
+            (VIDEO_FORMAT, PACKED_422),
+            (VIDEO_ORIGIN, 2),
+            (VIDEO_SIZE, 0x1_0003),
+            (VIDEO_BUFFER, 0x40),
+            (VIDEO_STEP, 0x1000_2000),
+        ]);
+        let luma = [16, 60, 126, 235];
+        let (_, _, rgba, _) = Decoder { words: &words }
+            .compose(|address, len| {
+                let row = (address - 0x40) as usize / 4;
+                Ok([luma[row], luma[row], 128, 128][..len].to_vec())
+            })
+            .unwrap()
+            .unwrap();
+        let rows: Vec<u8> = rgba.chunks(8).map(|row| row[0]).collect();
+        assert_eq!(rows, [0, 0, 128, 0]);
+    }
+
+    #[test]
+    fn video_rows_are_width_plus_row_skip_pixels_apart() {
+        // Two 2-pixel rows of a buffer 4 pixels wide, whose other half is
+        // white.
+        let words = BTreeMap::from([
+            (CONTROL, VIDEO_ENABLE),
+            (OUTPUT_SIZE, 0x1_0001),
+            (VIDEO_FORMAT, PACKED_422),
+            (VIDEO_SIZE, 0x1_0001),
+            (VIDEO_BUFFER, 0x40),
+            (VIDEO_ROW_SKIP, 2),
+        ]);
+        let ram = [
+            16, 16, 128, 128, 235, 235, 128, 128, 126, 126, 128, 128, 235, 235, 128, 128,
+        ];
+        let (_, _, rgba, _) = Decoder { words: &words }
+            .compose(|address, len| Ok(ram[address as usize - 0x40..][..len].to_vec()))
+            .unwrap()
+            .unwrap();
+        let rows: Vec<u8> = rgba.chunks(8).map(|row| row[0]).collect();
+        assert_eq!(rows, [0, 128]);
+    }
+
+    #[test]
+    fn a_shortened_plane_is_refused_past_what_a_camera_kept_up_with() {
+        // X-H1 2.15 pictures: the rear screen at 1.33x and 2x is steady, both
+        // viewfinder sizes at 1.33x shake (2026-12-23 and 2026-12-28).
+        let compose = |size, step| {
+            Decoder {
+                words: &BTreeMap::from([
+                    (CONTROL, VIDEO_ENABLE),
+                    (OUTPUT_SIZE, 0x4ff_03bf),
+                    (VIDEO_FORMAT, PACKED_422),
+                    (VIDEO_SIZE, size),
+                    (VIDEO_BUFFER, 0x40),
+                    (VIDEO_STEP, step),
+                ]),
+            }
+            .compose(|_, len| Ok(vec![128; len]))
+            .is_ok()
+        };
+        assert!(compose(0x2cf_01df, 0x1000_1546));
+        assert!(compose(0x2cf_01df, 0x1000_2000));
+        assert!(!compose(0x2cf_01df, 0x1000_2400));
+        assert!(!compose(0x43f_02cf, 0x1000_1549));
+        assert!(!compose(0x4ff_0353, 0x1000_1544));
+        assert!(compose(0x4ff_0353, 0x1000_1000));
+        assert!(compose(0x4ff_01a9, 0x1000_0aa0));
     }
 
     #[test]

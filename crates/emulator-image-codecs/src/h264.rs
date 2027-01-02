@@ -226,8 +226,8 @@ pub fn planar_420(width: usize, height: usize, packed: &[u8]) -> Result<Vec<u8>,
         || height == 0
         || !width.is_multiple_of(2)
         || !height.is_multiple_of(2)
-        || width > 1920
-        || height > 1088
+        || width > 4096
+        || height > 2304
         || packed.len() != width * height * 2
     {
         return Err("H.264 packed input geometry differs".into());

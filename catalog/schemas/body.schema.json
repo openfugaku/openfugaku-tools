@@ -1480,6 +1480,13 @@
               },
               "type": "array"
             },
+            "followers": {
+              "description": "Status fields that read set while a request field is set.",
+              "items": {
+                "$ref": "#/$defs/HardwareRegisterBlockFollower"
+              },
+              "type": "array"
+            },
             "frames": {
               "anyOf": [
                 {
@@ -2206,6 +2213,32 @@
             },
             "run_ticks": {
               "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-Processor Pro H.264 codec with bitstream banks.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "avc_codec",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one picture.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -11729,6 +11762,25 @@
       ],
       "type": "object"
     },
+    "HardwareRegisterBlockFollower": {
+      "additionalProperties": false,
+      "description": "Follower law of a register block: the `status` field reads set exactly\nwhile every bit of the `request` field is set.",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/HardwareRegisterIdleBits",
+          "description": "Field the firmware sets and clears."
+        },
+        "status": {
+          "$ref": "#/$defs/HardwareRegisterIdleBits",
+          "description": "Field that follows it."
+        }
+      },
+      "required": [
+        "request",
+        "status"
+      ],
+      "type": "object"
+    },
     "HardwareRegisterFixedWord": {
       "additionalProperties": false,
       "description": "A register-block word that always reads one value.",
@@ -12088,6 +12140,17 @@
           ],
           "description": "Declared serial flash."
         },
+        "serial_programmer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetSerialProgrammer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared flash microcontroller a firmware update programs."
+        },
         "shutter": {
           "anyOf": [
             {
@@ -12112,13 +12175,13 @@
         "stabilizer": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ResetStabilizer"
+              "$ref": "#/$defs/ResetStabilizerInput"
             },
             {
               "type": "null"
             }
           ],
-          "description": "Declared in-body stabilizer controller on a XPP serial port."
+          "description": "Declared in-body stabilizer."
         },
         "stepper_driver": {
           "anyOf": [
@@ -15114,6 +15177,38 @@
       ],
       "type": "object"
     },
+    "ResetDisplayPulse": {
+      "additionalProperties": false,
+      "description": "The display's frame pulse on its way to the sensor.",
+      "properties": {
+        "bank": {
+          "description": "GPIO bank of the pad.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irq_route": {
+          "description": "Edge interrupt line that every pulse raises.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pin": {
+          "description": "Pin of the pad in its bank.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bank",
+        "pin",
+        "irq_route"
+      ],
+      "type": "object"
+    },
     "ResetDramRefreshInput": {
       "additionalProperties": false,
       "description": "Refresh-rate level the DRAM device reports to its controller.",
@@ -15392,6 +15487,46 @@
       ],
       "type": "object"
     },
+    "ResetFreeRunningSensor": {
+      "additionalProperties": false,
+      "description": "Imaging control words that time a free-running sensor: a frame lasts the\nclocks of a line times its lines.",
+      "properties": {
+        "hertz": {
+          "description": "Clock rate of the sensor timing in hertz.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line_clocks": {
+          "description": "Offset of the clocks in a line.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "description": "Offset of the lines in a frame.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "synchronize": {
+          "description": "Offset of the word whose bit 0 is set while the display paces the sensor.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "synchronize",
+        "line_clocks",
+        "lines",
+        "hertz"
+      ],
+      "type": "object"
+    },
     "ResetGpioInput": {
       "additionalProperties": false,
       "description": "Declared gpio input facts.",
@@ -15655,8 +15790,30 @@
           "description": "Declared basis.",
           "type": "string"
         },
+        "display_pulse": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetDisplayPulse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The display's frame pulse, which a pad can withhold from the sensor to\nlengthen its frames; without it the sensor gets every pulse."
+        },
+        "free_running": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetFreeRunningSensor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Timing words of a sensor that runs free of the display, as in movie\nmodes; without them the declared period always holds."
+        },
         "period_ticks": {
-          "description": "Frame period in device ticks.",
+          "description": "Frame period in device ticks while the display paces the sensor.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -16145,6 +16302,15 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "movie_unit": {
+          "description": "Base of a second output unit that writes the same picture at its own\nsize, for the movie encoder.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "scene": {
           "description": "Profile of a declared scene the unit writes instead of the uniform\nimage (the virtual post-ISP scene). Statistics stay with\n`zone_statistics`.",
@@ -17510,6 +17676,100 @@
       ],
       "type": "object"
     },
+    "ResetSerialProgrammer": {
+      "additionalProperties": false,
+      "description": "A flash microcontroller behind a UART, which a firmware update programs\nin its serial programming mode.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "bit_ticks": {
+          "description": "Ticks of one bit at divisor 1.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "blocks": {
+          "description": "Flash size in blocks of 1 KiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "boot": {
+          "description": "Output that selects programming mode when reset is released: bank and\npin.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "fifo": {
+          "description": "UART FIFO depth in characters.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irq": {
+          "description": "UART interrupt line.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "UART register base.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reply_ticks": {
+          "description": "Ticks from the end of a frame to the start of its reply.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reset": {
+          "description": "Reset output of the body, active high: bank and pin.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "port",
+        "irq",
+        "fifo",
+        "bit_ticks",
+        "reset",
+        "boot",
+        "blocks",
+        "reply_ticks"
+      ],
+      "type": "object"
+    },
     "ResetShutter": {
       "additionalProperties": false,
       "description": "Declared shutter facts.",
@@ -17657,34 +17917,45 @@
       ],
       "description": "A fixed/protocol SPI input or an explicitly unknown peer."
     },
-    "ResetStabilizer": {
+    "ResetStabilizerInput": {
       "additionalProperties": false,
-      "description": "Declared in-body stabilizer controller behind one X-Processor Pro\nserial port: its power output, ready pad and external interrupt line,\ndeclared delays and optional command replies.",
+      "description": "The in-body stabilizer on its serial port: its ready line falls a declared\ndelay after the body turns the stabilizer's power output on, and it\nanswers the link's word frames.",
       "properties": {
         "basis": {
           "description": "Declared basis.",
           "type": "string"
         },
         "line": {
-          "description": "External interrupt line the ready pad reaches.",
+          "description": "External interrupt line of the ready pin.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
+        "loader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStabilizerInputLoader"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The flash loader a firmware update talks to."
+        },
         "poll_ticks": {
-          "description": "Guest ticks between power-output samples.",
+          "description": "Ticks between samples of the body's power output.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "port": {
-          "description": "Serial port base address.",
+          "description": "Serial port base of the link.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "power": {
-          "description": "GPIO output the body powers the controller with: bank, register, bit.",
+          "description": "The body's power output: bank, register and bit.",
           "maxItems": 3,
           "minItems": 3,
           "prefixItems": [
@@ -17707,7 +17978,7 @@
           "type": "array"
         },
         "ready": {
-          "description": "Ready input pad the controller drives: bank, pin.",
+          "description": "Ready pin: bank and pin.",
           "maxItems": 2,
           "minItems": 2,
           "prefixItems": [
@@ -17725,19 +17996,19 @@
           "type": "array"
         },
         "ready_ticks": {
-          "description": "Guest ticks from power-on until the ready pad goes low.",
+          "description": "Ticks from power-on until the stabilizer pulls the ready line low.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "release_ticks": {
-          "description": "Guest ticks after command 0xc0 until the ready pad goes high again.",
+          "description": "Ticks from command 0xc0 until the stabilizer releases the ready line.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "replies": {
-          "description": "Reply data as (decimal link command id, 16-bit data) pairs;\nunlisted commands answer 0.",
+          "description": "Command replies, as command and data pairs.",
           "items": {
             "maxItems": 2,
             "minItems": 2,
@@ -17760,13 +18031,99 @@
       },
       "required": [
         "basis",
-        "port",
+        "line",
+        "poll_ticks",
         "power",
         "ready",
-        "line",
         "ready_ticks",
         "release_ticks",
-        "poll_ticks"
+        "port",
+        "replies"
+      ],
+      "type": "object"
+    },
+    "ResetStabilizerInputLoader": {
+      "additionalProperties": false,
+      "description": "The stabilizer's flash loader, which power applied while the body's\nboot-select output is high starts in place of the application.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "busy_ticks": {
+          "description": "Ticks the ready line stays low after each loader step.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "regions": {
+          "description": "Flash regions the loader programs.",
+          "items": {
+            "$ref": "#/$defs/ResetStabilizerInputRegion"
+          },
+          "type": "array"
+        },
+        "select": {
+          "description": "The body's boot-select output: bank, register and bit.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "select",
+        "busy_ticks",
+        "regions"
+      ],
+      "type": "object"
+    },
+    "ResetStabilizerInputRegion": {
+      "additionalProperties": false,
+      "description": "One flash region of the stabilizer, in blocks of 2 KiB.",
+      "properties": {
+        "address": {
+          "description": "Address the write session names.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "blocks": {
+          "description": "Number of 2 KiB blocks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "selector": {
+          "description": "Region selector of the read command, for a region the body reads.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "blocks"
       ],
       "type": "object"
     },
@@ -21571,6 +21928,47 @@
         }
       ]
     },
+    "SensorShutter": {
+      "additionalProperties": false,
+      "description": "Shutter registers of an image sensor whose exposure pair is a gain code.\nOne shutter step is two sensor lines. The value is sixteenths of an\nexposed step times the gain: (steps of the frame less the shutter pair, at\nleast one) * 16 * 4096 / (4096 - gain code).",
+      "properties": {
+        "frame_lines": {
+          "description": "Offset of the imaging control word whose low 14 bits are the frame's\nsensor lines. A shorter frame than the synchronized one runs freely.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "high": {
+          "description": "Register holding the high byte.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "low": {
+          "description": "Register holding the low byte of the step the exposure starts at.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "synchronized_steps": {
+          "description": "Shutter steps of a frame that follows the display's frame sync.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "low",
+        "high",
+        "synchronized_steps",
+        "frame_lines"
+      ],
+      "type": "object"
+    },
     "SerialAttachment": {
       "additionalProperties": false,
       "description": "A physical serial endpoint attached to one SoC controller.",
@@ -22327,6 +22725,17 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "sensor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SensorShutter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pair is an image sensor's gain code, and light also follows the\nshutter pair; without it the pair itself is the integration value."
         }
       },
       "required": [

@@ -1,7 +1,8 @@
 //! DMP SMAPH-H low-opcode command streams, shared by XP4 and XP5.
 //! Register windows and physical IRQs are explicit processor inputs.
 //! Software raster law covers VG fills/strokes, curves, affine transforms,
-//! scissor/alpha and nearest Morton images. DMA latency is unmeasured.
+//! scissor/alpha and nearest Morton images. DMA latency is unmeasured: a job
+//! takes 1 us and 5 ns for each output byte, in the board's ticks.
 use fujimod_emulator_devices::{Cx, Device, bus::HostRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 const COMMAND: u32 = 1 << 31;
 const COPY: u32 = 1 << 30;
+const NANOSECONDS: u64 = 1_000_000_000;
 const FILL: u32 = 1 << 26;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_STREAM: usize = 1024 * 1024;
@@ -155,8 +157,11 @@ pub struct Renderer {
     irq: u32,
     readback: PixmapReadback,
     webgpu_bridge: bool,
+    ticks_per_second: u64,
 }
 impl Renderer {
+    /// A renderer on a board that counts nanoseconds. A board with another
+    /// tick selects it with [`Renderer::ticking`].
     pub fn new(base: u64, irq: u32, readback: PixmapReadback) -> Result<Self, String> {
         if base & 0xfff != 0 || base > 0xffffd000 || !(32..1020).contains(&irq) {
             return Err("Invalid DMP register base or physical IRQ".into());
@@ -168,7 +173,16 @@ impl Renderer {
             irq,
             readback,
             webgpu_bridge: crate::webgpu_bridge_enabled(),
+            ticks_per_second: NANOSECONDS,
         })
+    }
+    /// Counts job time in ticks of this rate.
+    pub fn ticking(mut self, ticks_per_second: u64) -> Result<Self, String> {
+        if ticks_per_second == 0 || ticks_per_second > NANOSECONDS {
+            return Err("Invalid DMP tick rate".into());
+        }
+        self.ticks_per_second = ticks_per_second;
+        Ok(self)
     }
 }
 
@@ -1976,9 +1990,13 @@ impl State {
         }
         Ok(())
     }
-    fn begin(&mut self, cx: &mut Cx<'_>, job: Job) {
-        let count = job.output_bytes();
-        let Some(at) = cx.now().checked_add(1000 + count * 5) else {
+    fn begin(&mut self, cx: &mut Cx<'_>, job: Job, ticks_per_second: u64) {
+        let nanoseconds = 1000 + u128::from(job.output_bytes()) * 5;
+        let ticks = (nanoseconds * u128::from(ticks_per_second)).div_ceil(NANOSECONDS.into());
+        let Some(at) = u64::try_from(ticks)
+            .ok()
+            .and_then(|ticks| cx.now().checked_add(ticks))
+        else {
             cx.fail("DMP DMA deadline overflow");
             return;
         };
@@ -2208,12 +2226,12 @@ impl Device for Renderer {
                 0x1c if v != 0 => {
                     let job = s.fill_job(cx, v)?;
                     s.regs.insert(o, v);
-                    s.begin(cx, job);
+                    s.begin(cx, job, self.ticks_per_second);
                 }
                 0xc18 if v != 0 => {
                     let job = s.copy_job(cx, v, self.readback)?;
                     s.regs.insert(o, v);
-                    s.begin(cx, job);
+                    s.begin(cx, job, self.ticks_per_second);
                 }
                 0xc1c if v != 0x8000 => {
                     return Err("DMP unsupported reset control".into());
@@ -2247,7 +2265,7 @@ impl Device for Renderer {
                     s.path_pending = None;
                     s.command_ack = 0;
                     s.regs.insert(o, v);
-                    s.begin(cx, job);
+                    s.begin(cx, job, self.ticks_per_second);
                 }
                 0x20f0 if v == 1 => {
                     s.idle()?;
@@ -2277,6 +2295,7 @@ impl Device for Renderer {
                                 banks: None,
                                 paint: None,
                             },
+                            self.ticks_per_second,
                         );
                     }
                 }
@@ -2404,6 +2423,7 @@ impl Device for Renderer {
                 banks: None,
                 paint: None,
             },
+            self.ticks_per_second,
         );
         Ok(())
     }
