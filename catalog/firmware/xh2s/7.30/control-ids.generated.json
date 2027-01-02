@@ -2147,7 +2147,7 @@
       "debug_key": "DISP_B",
       "target": {
         "kind": "control",
-        "control_id": "disp_back_button"
+        "control_id": "disp_back_bluetooth_button"
       },
       "scanner": {
         "index": 28,

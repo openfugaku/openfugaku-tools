@@ -921,11 +921,11 @@ function sports(m: string, w: number, h: number, cx: number) {
       !first,
     ) +
     pad(col + 6, h - 26, 'separate', menu, 1.12) +
-    key(back, col, h - 9, 'DISP/BACK') +
-    (first
+    key(h2s ? 'disp_back_bluetooth_button' : back, col, h - 9, 'DISP/BACK') +
+    (first || h2s
       ? ''
       : key('bluetooth_button', col + 9, h - 9, 'bt', 2.4) +
-        (h2s ? '' : key('secondary_monitor_backlight_button', w - 7, seam + 8, '+', 2.3)))
+        key('secondary_monitor_backlight_button', w - 7, seam + 8, '+', 2.3))
   );
 }
 

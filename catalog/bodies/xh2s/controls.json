@@ -61,7 +61,7 @@
     "firmware_update": {
       "hold": [
         {
-          "id": "disp_back_button"
+          "id": "disp_back_bluetooth_button"
         }
       ]
     },
@@ -501,19 +501,6 @@
         "kind": "lever"
       }
     },
-    "bluetooth_button": {
-      "name": "Bluetooth button",
-      "location": "rear",
-      "manual_page": 3,
-      "short_name": "BLUETOOTH",
-      "assignable": false,
-      "pushable": true,
-      "default_function": "The manual labels this button as Bluetooth-related but does not describe its operation.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
-    },
     "dial_lock_release": {
       "name": "Dial lock release",
       "location": "top",
@@ -522,10 +509,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Releases the mode dial lock so the mode dial can be rotated.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
+      "mechanical": true
     },
     "diopter_adjustment_control": {
       "name": "Diopter adjustment control",
@@ -543,8 +527,8 @@
         }
       }
     },
-    "disp_back_button": {
-      "name": "DISP (display)/BACK button",
+    "disp_back_bluetooth_button": {
+      "name": "DISP (display)/BACK button / Bluetooth button",
       "location": "rear",
       "manual_page": 21,
       "face": "DISP/BACK",
@@ -757,10 +741,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Unlatch and open the memory card slot cover.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "menu_ok_button": {
       "name": "MENU/OK button",
@@ -1250,7 +1231,7 @@
           "basis": "Band 0..782, configuration tags 0x38ab/0x38a9 (halfwords at page offsets) tested by the firmware key callback (EXE_M phys 0xd cb 0x17283cc); no other control on this wire accepts it alone. The sample is the band midpoint."
         },
         {
-          "control_id": "disp_back_button",
+          "control_id": "disp_back_bluetooth_button",
           "band_low": 2637,
           "band_high": 3102,
           "sample": 2869,

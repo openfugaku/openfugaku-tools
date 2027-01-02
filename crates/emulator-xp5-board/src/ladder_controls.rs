@@ -1338,8 +1338,11 @@ fn xh2s_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(
     ));
     options.rear_dial = Some(ladders::CommandDial::Quadrature(dial(
         [8, 9],
-        4,
-        "Encoder sampler 0x172d364 reads ADC8/9. Phase 3 to 2 to 0 to 1 to 3 emits CMDL_RIGHT (0x27).",
+        -4,
+        "Encoder sampler 0x172d364 reads ADC8/9. Transition table 0x1f6ebb8 reports on reaching \
+phase 0: direction 1 from phase 1, direction 2 from phase 2. Configuration byte 0x3809 is 0x09 in \
+the stock page, and its bit 3 reverses the rear dial (0x172c9cc), so phase 3 to 1 to 0 to 2 to 3 \
+is one CMDL_RIGHT (physical 0x8c, 0x27). The camera's first right click also read phase 3, 1, 3.",
     )));
 
     options.gpio_keys.extend([
@@ -2914,6 +2917,26 @@ mod tests {
             wires,
             [5, 6, 11, 12, 13, 14].map(|channel| ladders::Wire::Adc { channel }),
         );
+    }
+
+    #[test]
+    fn xh2s_command_dials_turn_in_the_stock_configuration_direction() {
+        let options = ladders(&ResolvedConfiguration::bundled("xh2s-730").unwrap())
+            .unwrap()
+            .unwrap();
+        let Some(ladders::CommandDial::Quadrature(rear)) = &options.rear_dial else {
+            panic!("the rear dial is not the ADC encoder");
+        };
+        assert_eq!(
+            rear.outputs,
+            ladders::QuadratureOutputs::Adc { channels: [8, 9] }
+        );
+        // Stock configuration 0x3809 = 0x09: bit 3 reverses the rear dial, so a right detent
+        // is the full cycle 3, 1, 0, 2, 3 (physical 0x8c). Bit 2 is clear: the front is not
+        // reversed, and its right edge is 3 to 1 (physical 0x8e).
+        assert_eq!((rear.rest_phase, rear.edges_per_step), (3, -4));
+        let front = options.front_dial.as_ref().expect("front encoder");
+        assert_eq!((front.rest_phase, front.edges_per_step), (3, -1));
     }
 
     #[test]
