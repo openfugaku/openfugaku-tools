@@ -912,6 +912,24 @@
               "loader"
             ],
             "dependencies": [],
+            "name": "window_analysis",
+            "windows": [
+              {
+                "base": 4294189056,
+                "size": 2112
+              }
+            ],
+            "model": {
+              "kind": "window-analysis",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
             "name": "live_frames",
             "windows": [],
             "model": {
@@ -3055,6 +3073,11 @@
         "usb": {
           "kind": "usb",
           "endpoints": null
+        },
+        "window_analysis": {
+          "kind": "window-analysis",
+          "arithmetic": "y16_gradients_and_local_tracking",
+          "ticks_per_window": 1000
         }
       },
       "mcu": {
@@ -3533,6 +3556,11 @@
           ],
           "packet_bytes": 64,
           "transfer_ticks": 4
+        },
+        "window_analysis": {
+          "basis": "Declared window-analysis numerical law and clock.",
+          "profile": "declared-y16-window-gradients-and-local-tracking-unmeasured",
+          "ticks_per_window": 1000
         }
       },
       "counter_feedback": "declared-lens-step-feedback-unmeasured",
