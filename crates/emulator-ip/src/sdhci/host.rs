@@ -572,7 +572,21 @@ impl SdHost {
     pub fn busy(&self) -> bool {
         self.request.is_some() || self.rom_fifo_ready
     }
-    pub fn replace_card(&mut self, mut card: Card) -> Result<Card, String> {
+    pub fn replace_card(&mut self, card: Card) -> Result<Card, String> {
+        let old = self.replace_card_contents(card)?;
+        // A new SDHC card starts idle even if the host never sampled removal.
+        // Leave the controller registers, clocks and interrupt enables alone.
+        if self.options.protocol == Protocol::Sdhc {
+            self.state = State::Idle;
+            self.rom_initialized = false;
+            self.app = false;
+            self.block_length = 512;
+            self.bus_width = 1;
+            self.access_mode = 0;
+        }
+        Ok(old)
+    }
+    fn replace_card_contents(&mut self, mut card: Card) -> Result<Card, String> {
         if self.busy() {
             return Err("SD medium is busy".into());
         }
@@ -1009,6 +1023,15 @@ impl SdHost {
             return self.signal(cx);
         }
         self.observe_supply();
+        // A card that has not been selected cannot answer block I/O. Report
+        // a timeout to the guest before scheduling DMA or preparing a FIFO.
+        if self.options.protocol == Protocol::Sdhc
+            && self.state != State::Transfer
+            && matches!(word >> 24 & 63, 17 | 18 | 25)
+        {
+            self.latch_error(COMMAND_TIMEOUT_ERROR);
+            return self.signal(cx);
+        }
         let argument = self.regs.word(8);
         let mut r = self.plan(word, argument)?;
         if rom && r.command != 17 && word as u16 != 0 {
@@ -2032,6 +2055,9 @@ impl fujimod_emulator_devices::capability::CardSlot for SdHost {
     ) -> std::result::Result<fujimod_emulator_devices::parts::sd_card::Card, String> {
         SdHost::replace_card(self, card)
     }
+    fn replace_card_contents(&mut self, card: Card) -> Result<Card, String> {
+        SdHost::replace_card_contents(self, card)
+    }
     fn retain_card(
         &mut self,
         card: fujimod_emulator_devices::parts::sd_card::Card,
@@ -2569,6 +2595,29 @@ mod tests {
         a.card.read_bytes(512, &mut bytes).unwrap();
         assert_eq!(bytes, [1; 512]);
     }
+    #[test]
+    fn sdhc_distinguishes_new_media_from_same_card_edits() {
+        let mut m = host(Protocol::Sdhc);
+        m.state = State::Transfer;
+        m.app = true;
+        m.block_length = 64;
+        m.bus_width = 4;
+        m.access_mode = 1;
+        let image = m.card().clone();
+        fujimod_emulator_devices::capability::CardSlot::replace_card_contents(
+            &mut m,
+            image.clone(),
+        )
+        .unwrap();
+        assert_eq!(m.state, State::Transfer);
+        assert!(m.app);
+        assert_eq!((m.block_length, m.bus_width, m.access_mode), (64, 4, 1));
+        m.replace_card(image).unwrap();
+        assert_eq!(m.state, State::Idle);
+        assert!(!m.app);
+        assert_eq!((m.block_length, m.bus_width, m.access_mode), (512, 1, 0));
+    }
+
     #[test]
     fn media_read_ledger_tracks_pio_and_dma_without_counting_host_inspection() {
         let mut m = host(Protocol::Sdhc);

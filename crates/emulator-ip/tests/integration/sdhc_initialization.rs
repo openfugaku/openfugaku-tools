@@ -286,6 +286,37 @@ fn removed_media_times_out_commands_and_reinsertion_restores_normal_cmd8() {
 
 /// The slot reads the lock switch; the SD card takes what the firmware sends.
 #[test]
+fn replacing_a_selected_card_times_out_dma_until_the_guest_reinitializes_it() {
+    let (mut host, _, mut ram) = host(Protocol::Sdhc, InitializationFault::None);
+    setup(&mut host, &mut ram, Protocol::Sdhc);
+    enumerate(&mut host, &mut ram);
+    let mut next = host.card().clone();
+    next.write_bytes(512, &[0x42; 512]).unwrap();
+    let old = host.replace_card(next).unwrap();
+    let revision = host.card().revision();
+    ram.bytes[0x1000..0x1200].fill(0x72);
+    write(&mut host, &mut ram, 0, 4, 0x1000);
+    write(&mut host, &mut ram, 4, 2, 512);
+    write(&mut host, &mut ram, 6, 2, 1);
+    command(&mut host, &mut ram, 0x193a0027, 1);
+    assert_eq!(read(&mut host, &mut ram, 0x32, 2), 1);
+    assert_eq!(ram.effects.last(), Some(&Effect::Irq(IRQ, true)));
+    assert_eq!(host.next_deadline(ram.now), None);
+    assert_eq!(host.card().revision(), revision);
+    assert_eq!(host.card().sector(1).unwrap(), [0x42; 512]);
+
+    // Acknowledge the normal error summary and the command timeout together.
+    write(&mut host, &mut ram, 0x30, 4, 0x0001_8000);
+    assert_eq!(ram.effects.last(), Some(&Effect::Irq(IRQ, false)));
+    enumerate(&mut host, &mut ram);
+    command(&mut host, &mut ram, 0x193a0027, 1);
+    due(&mut host, &mut ram);
+    assert_eq!(read(&mut host, &mut ram, 0x30, 2), 3);
+    assert_eq!(host.card().sector(1).unwrap(), [0x72; 512]);
+    assert_eq!(old.sector(1).unwrap(), [0x53; 512]);
+}
+
+#[test]
 fn a_locked_sd_card_takes_dma_and_pio_writes_and_reads() {
     let (mut host, contacts, mut ram) = host(Protocol::Sdhc, InitializationFault::None);
     setup(&mut host, &mut ram, Protocol::Sdhc);
