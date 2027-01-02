@@ -55,11 +55,13 @@
 //! not checked against a camera. [`Decoder::wide`] is the X-Processor 5
 //! decoder: the same words with high address words, an interrupt mask and
 //! the output pitch its driver's callers assume (see there).
+use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_codecs::jpeg::{Codec, decode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
@@ -655,6 +657,8 @@ impl Encoder {
 
 const D_STATUS: u64 = 0x04;
 const D_INITIALISED: u32 = 1 << 16;
+/// The picture does not fit the output limit. The wide contract's driver can
+/// continue the output from here ([`D_CONTINUE`]).
 const D_FAILED: u32 = 1 << 17;
 /// Wide contract: the decoder wants more stream (refill, +0x118 = 4).
 const D_REFILL: u32 = 1 << 24;
@@ -666,6 +670,8 @@ const D_STREAM: u64 = 0x10c;
 const D_STREAM_SIZE: u64 = 0x110;
 const D_COMMAND: u64 = 0x118;
 const D_INITIALISE: u32 = 1;
+/// Wide contract: go on writing a run's output at the address now in +0x100.
+const D_CONTINUE: u32 = 2;
 const D_CROP: u64 = 0x120;
 const D_CROP_X: u64 = 0x124;
 const D_CROP_Y: u64 = 0x128;
@@ -696,6 +702,10 @@ struct DecoderState {
     #[serde(default, skip_serializing_if = "is_zero")]
     end_high: u32,
     runs: u64,
+    /// Output bytes written by a run that waits at its output limit (wide
+    /// contract only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written: Option<u64>,
 }
 fn is_zero(value: &u32) -> bool {
     *value == 0
@@ -718,6 +728,9 @@ pub struct Decoder {
     /// Diagnostics already logged; not part of the device state.
     noted: bool,
     state: DecoderState,
+    /// The whole output of the run that waits, while `state.written` is set;
+    /// a blob of the checkpoint.
+    waiting: Option<Arc<[u8]>>,
 }
 impl Decoder {
     pub fn new(name: &'static str, base: u64, irq: u32, ticks: u64) -> Result<Self, String> {
@@ -732,6 +745,7 @@ impl Decoder {
             wide: false,
             noted: false,
             state: DecoderState::default(),
+            waiting: None,
         })
     }
     /// The X-Processor 5 decoder (X-T5 4.31 low driver 0x13c2fcc..0x13c39a8,
@@ -745,6 +759,15 @@ impl Decoder {
     /// - status bit 24 (stream refill wanted, not modeled: a run always gets
     ///   its whole stream), and two more write-1-to-clear status words at
     ///   +0x10 and +0x14 that this model never sets;
+    /// - output in parts: a run that reaches the output limit before the end
+    ///   of the picture has written that many bytes, reports their end and
+    ///   sets status bit 17. Command 2 (+0x118) then writes the next part, up
+    ///   to the limit again, at the output address programmed since. The
+    ///   driver's third start (X100VI 1.31 0x2f08cbc, used by RESIZE in the
+    ///   playback menu) sets the limit to 8 lines, and its interrupt handler
+    ///   0x2f0877c continues each part at the reported end. That handler also
+    ///   reads bit 0 of +0x12c and treats it as an error; this model leaves
+    ///   it 0, since it refuses a stream it cannot decode;
     /// - an output format word at +0x11c, which the normal decode writes 0
     ///   (packed 4:2:2); other values are refused;
     /// - reset with +0x00 bit 8, which cancels a run and clears the status.
@@ -783,6 +806,12 @@ impl Decoder {
     }
     fn update_irq(&self, cx: &mut Cx<'_>) {
         cx.set_irq(self.irq, self.pending() != 0);
+    }
+    fn schedule(&mut self, cx: &mut Cx<'_>) {
+        self.state.due = cx.now().checked_add(self.ticks);
+        if self.state.due.is_none() {
+            cx.fail("JPEG decoder deadline overflow");
+        }
     }
     /// Decodes, crops, scales and packs.
     fn decode(&self, cx: &mut Cx<'_>) -> Result<Packed, String> {
@@ -868,33 +897,67 @@ impl Decoder {
             height: h,
         })
     }
-    /// One run: `Ok(None)` when the picture does not fit the output limit.
-    fn run(&mut self, cx: &mut Cx<'_>) -> Result<Option<u64>, String> {
+    /// One run, or the next part of one that waits at the output limit: the
+    /// end of the output written, and whether the picture is complete.
+    /// `Ok(None)` when it does not fit and the contract has no parts.
+    fn run(&mut self, cx: &mut Cx<'_>) -> Result<Option<(u64, bool)>, String> {
         if self.wide && self.word(D_FORMAT) != 0 {
             return Err(format!(
                 "output format word +0x11c = {:#x} is not modeled (only 0, packed 4:2:2)",
                 self.word(D_FORMAT)
             ));
         }
-        let packed = self.decode(cx)?;
-        let limit = if self.wide {
-            u64::from(self.word(D_LIMIT_HIGH) & 3) << 32 | u64::from(self.word(D_LIMIT))
-        } else {
-            u64::from(self.word(D_LIMIT))
-        };
-        if packed.bytes.len() as u64 > limit {
+        let written = self.state.written.take().unwrap_or(0);
+        let waiting = self.waiting.take();
+        let mut decoded = Vec::new();
+        if waiting.is_none() {
+            let packed = self.decode(cx)?;
+            if self.wide && !self.noted {
+                self.noted = true;
+                cx.log(&format!(
+                    "{}: decoded {}x{} lines of packed 4:2:2 to {:#x}",
+                    self.name,
+                    packed.width,
+                    packed.height,
+                    self.address(D_OUTPUT, D_OUTPUT_HIGH, 7)
+                ));
+            }
+            decoded = packed.bytes;
+        }
+        let picture = waiting.as_deref().unwrap_or(&decoded);
+        let limit = self.limit();
+        let rest = &picture[written as usize..];
+        let complete = rest.len() as u64 <= limit;
+        if !complete && !self.wide {
             return Ok(None);
         }
+        let part = if complete {
+            rest
+        } else {
+            &rest[..limit as usize]
+        };
         let output = self.address(D_OUTPUT, D_OUTPUT_HIGH, 7);
-        if self.wide && !self.noted {
-            self.noted = true;
-            cx.log(&format!(
-                "{}: decoded {}x{} lines of packed 4:2:2 to {output:#x}",
-                self.name, packed.width, packed.height
-            ));
+        cx.ram_write(output, part)?;
+        let size = part.len() as u64;
+        if !complete {
+            self.state.written = Some(written + size);
+            self.waiting = Some(waiting.unwrap_or_else(|| decoded.into()));
         }
-        cx.ram_write(output, &packed.bytes)?;
-        Ok(Some(output + packed.bytes.len() as u64))
+        Ok(Some((output + size, complete)))
+    }
+    /// The output limit in bytes.
+    fn limit(&self) -> u64 {
+        let high = if self.wide {
+            u64::from(self.word(D_LIMIT_HIGH) & 3) << 32
+        } else {
+            0
+        };
+        high | u64::from(self.word(D_LIMIT))
+    }
+    /// Forgets a run that waits at its output limit.
+    fn drop_waiting(&mut self) {
+        self.state.written = None;
+        self.waiting = None;
     }
 }
 impl Device for Decoder {
@@ -938,20 +1001,30 @@ impl Device for Decoder {
                 self.state.status |= D_INITIALISED;
                 return;
             }
+            D_COMMAND
+                if value == D_CONTINUE
+                    && self.state.written.is_some()
+                    && self.state.due.is_none()
+                    && self.limit() != 0 =>
+            {
+                return self.schedule(cx);
+            }
             D_COMMAND => {
                 return cx.fail(format!(
-                    "JPEG decoder command {value:#x} (output continue or stream refill) is not modeled"
+                    "JPEG decoder command {value:#x} (stream refill, or output continue with no output left to write) is not modeled"
                 ));
             }
             CONTROL if self.wide && value & RESET != 0 => {
                 self.state.due = None;
+                self.drop_waiting();
                 self.state.status = 0;
                 self.update_irq(cx);
             }
             CONTROL if value & START != 0 && self.state.due.is_none() => {
-                self.state.due = cx.now().checked_add(self.ticks);
+                self.drop_waiting();
+                self.schedule(cx);
                 if self.state.due.is_none() {
-                    return cx.fail("JPEG decoder deadline overflow");
+                    return;
                 }
             }
             _ => {}
@@ -970,12 +1043,14 @@ impl Device for Decoder {
             return;
         }
         self.state.due = None;
-        self.state.runs += 1;
+        if self.waiting.is_none() {
+            self.state.runs += 1;
+        }
         match self.run(cx) {
-            Ok(Some(end)) => {
+            Ok(Some((end, complete))) => {
                 self.state.end = end as u32;
                 self.state.end_high = (end >> 32) as u32 & 7;
-                self.state.status |= DONE;
+                self.state.status |= if complete { DONE } else { D_FAILED };
             }
             Ok(None) => self.state.status |= D_FAILED,
             Err(e) => return cx.fail(format!("JPEG decoder run failed: {e}")),
@@ -991,14 +1066,39 @@ impl Device for Decoder {
     fn restore(&mut self, value: &Value) -> Result<(), String> {
         let state: DecoderState =
             serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        self.check(&state)?;
+        self.check(&state, None)?;
         self.state = state;
+        self.waiting = None;
         Ok(())
     }
-    fujimod_emulator_devices::checkpoint_state!(state: DecoderState, Self::check);
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Ok(Checkpoint::encode(self.name, &self.state)?
+            .with_blobs(self.waiting.iter().cloned().collect()))
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        if !saved.children().is_empty() || saved.blobs().len() > 1 {
+            return Err(format!("{} snapshot has unexpected parts", self.name));
+        }
+        self.check(&saved.decode(self.name)?, saved.blobs().first())
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.validate_checkpoint(saved)?;
+        self.state = saved.decode(self.name)?;
+        self.waiting = saved.blobs().first().cloned();
+        Ok(())
+    }
+    fn fingerprint(&self) -> Result<Value, String> {
+        Ok(self.checkpoint()?.state())
+    }
 }
 impl Decoder {
-    fn check(&self, state: &DecoderState) -> Result<(), String> {
+    /// Checks a saved state and the output of its waiting run.
+    fn check(&self, state: &DecoderState, waiting: Option<&Arc<[u8]>>) -> Result<(), String> {
+        let waits = match (state.written, waiting) {
+            (None, None) => true,
+            (Some(written), Some(waiting)) => self.wide && written < waiting.len() as u64,
+            _ => false,
+        };
         let allowed = if self.wide {
             DONE | D_FAILED | D_INITIALISED | D_REFILL
         } else {
@@ -1010,6 +1110,7 @@ impl Decoder {
             .any(|(o, v)| o & 3 != 0 || *o >= WINDOW || *v == 0)
             || state.status & !allowed != 0
             || (!self.wide && state.end_high != 0)
+            || !waits
             || state.end_high & !7 != 0
         {
             return Err("Invalid JPEG decoder checkpoint".into());
@@ -1530,10 +1631,19 @@ mod tests {
         /// A `width` x `height` 4:2:2 stream at STREAM_AT whose luma rises
         /// by 4 per column, with Cb 90 and Cr 170; returns its size.
         fn stream(h: &mut RecordingHost, width: usize, height: usize) -> u32 {
+            stream_of(h, width, height, |x, _| x as u8 * 4)
+        }
+        /// [`stream`] with the luma `luma(x, y)`.
+        fn stream_of(
+            h: &mut RecordingHost,
+            width: usize,
+            height: usize,
+            luma: impl Fn(usize, usize) -> u8,
+        ) -> u32 {
             let source: Vec<u8> = (0..width * height / 2)
                 .flat_map(|i| {
-                    let x = (i % (width / 2) * 2) as u8;
-                    [x * 4, (x + 1) * 4, 90, 170]
+                    let (x, y) = (i % (width / 2) * 2, i / (width / 2));
+                    [luma(x, y), luma(x + 1, y), 90, 170]
                 })
                 .collect();
             h.ram_write(SOURCE_AT, &source).unwrap();
@@ -1593,6 +1703,122 @@ mod tests {
             write(d, h, BASE + D_CROP_Y, 0);
             let control = read(d, h, BASE + CONTROL);
             write(d, h, BASE + CONTROL, control | START);
+        }
+
+        /// The X100VI 1.31 handler 0x2f0877c: clear the status, continue a run that stopped at
+        /// the limit at `next`.
+        fn continue_at(d: &mut Decoder, h: &mut RecordingHost, next: u64) {
+            let status = read(d, h, BASE + D_STATUS);
+            assert_eq!(status, D_FAILED);
+            write(d, h, BASE + D_STATUS, status);
+            assert!(!h.irq);
+            write(d, h, BASE + D_OUTPUT_HIGH, (next >> 32) as u32 & 7);
+            write(d, h, BASE + D_OUTPUT, next as u32);
+            write(d, h, BASE + D_COMMAND, D_CONTINUE);
+        }
+        fn end(d: &mut Decoder, h: &mut RecordingHost) -> u64 {
+            u64::from(read(d, h, BASE + D_END_HIGH)) << 32 | u64::from(read(d, h, BASE + D_END))
+        }
+
+        /// Three parts of eight lines, each of its own brightness, and the picture decoded
+        /// at once.
+        fn three_parts(h: &mut RecordingHost, d: &mut Decoder) -> (u32, Vec<u8>) {
+            let size = stream_of(h, 32, 24, |x, y| (x * 2 + y / 8 * 60) as u8);
+            program(d, h, size, 0, 3 * PART);
+            finish(d, h);
+            assert_eq!(read(d, h, BASE + D_STATUS), DONE);
+            let whole = h.bytes(OUTPUT_AT, 3 * PART as usize).unwrap();
+            h.ram[(OUTPUT_AT - RAM) as usize..].fill(0xee);
+            (size, whole)
+        }
+        const PART: u64 = 32 * 8 * 2;
+
+        #[test]
+        fn a_run_continues_past_its_output_limit() {
+            let mut h = host();
+            let mut d = Decoder::wide("xp5-jpeg-decoder", BASE, IRQ, 10).unwrap();
+            let (size, whole) = three_parts(&mut h, &mut d);
+            // The first two parts end to end, the last elsewhere.
+            program(&mut d, &mut h, size, 0, PART);
+            finish(&mut d, &mut h);
+            assert!(h.irq);
+            assert_eq!(end(&mut d, &mut h), OUTPUT_AT + PART);
+            assert_eq!(h.bytes(OUTPUT_AT + PART, 1).unwrap(), [0xee]);
+            continue_at(&mut d, &mut h, OUTPUT_AT + PART);
+            finish(&mut d, &mut h);
+            assert_eq!(end(&mut d, &mut h), OUTPUT_AT + 2 * PART);
+            let elsewhere = OUTPUT_AT + 0x1_0000;
+            continue_at(&mut d, &mut h, elsewhere);
+            finish(&mut d, &mut h);
+            assert_eq!(read(&mut d, &mut h, BASE + D_STATUS), DONE);
+            assert_eq!(end(&mut d, &mut h), elsewhere + PART);
+            let mut parts = h.bytes(OUTPUT_AT, 2 * PART as usize).unwrap();
+            parts.extend(h.bytes(elsewhere, PART as usize).unwrap());
+            assert_eq!(parts, whole);
+        }
+
+        #[test]
+        fn a_snapshot_keeps_the_output_of_a_waiting_run() {
+            let mut h = host();
+            let wide = || Decoder::wide("xp5-jpeg-decoder", BASE, IRQ, 10).unwrap();
+            let mut d = wide();
+            let (size, whole) = three_parts(&mut h, &mut d);
+            // The last part is half as long: a limit of ten lines leaves four.
+            let limit = PART / 8 * 10;
+            program(&mut d, &mut h, size, 0, limit);
+            finish(&mut d, &mut h);
+            let saved = d.checkpoint().unwrap();
+            // The stream is gone by the time the restored run goes on.
+            h.ram[(STREAM_AT - RAM) as usize..][..size as usize].fill(0);
+            d = wide();
+            d.restore_checkpoint(&saved).unwrap();
+            for part in 1..3 {
+                continue_at(&mut d, &mut h, OUTPUT_AT + part * limit);
+                finish(&mut d, &mut h);
+            }
+            assert_eq!(read(&mut d, &mut h, BASE + D_STATUS), DONE);
+            assert_eq!(end(&mut d, &mut h), OUTPUT_AT + 3 * PART);
+            assert_eq!(h.bytes(OUTPUT_AT, whole.len()).unwrap(), whole);
+
+            // A waiting run without its output, or with one it has already written, is refused.
+            let short = vec![0u8; limit as usize].into();
+            for blobs in [vec![], vec![short]] {
+                let damaged = saved.clone().with_blobs(blobs);
+                assert!(wide().validate_checkpoint(&damaged).is_err());
+            }
+            let mut narrow = Decoder::new("xp5-jpeg-decoder", BASE, IRQ, 10).unwrap();
+            assert!(narrow.restore_checkpoint(&saved).is_err());
+        }
+
+        #[test]
+        fn only_a_waiting_run_continues() {
+            let mut h = host();
+            let mut d = Decoder::wide("xp5-jpeg-decoder", BASE, IRQ, 10).unwrap();
+            let (size, whole) = three_parts(&mut h, &mut d);
+            let refuses = |d: &mut Decoder, h: &mut RecordingHost| {
+                let mut cx = Cx::new(h, 0, 0, 0);
+                d.write(&mut cx, BASE + D_COMMAND, 4, D_CONTINUE.into());
+                cx.refusal().is_some()
+            };
+            assert!(refuses(&mut d, &mut h), "after the end");
+            program(&mut d, &mut h, size, 0, PART);
+            assert!(refuses(&mut d, &mut h), "before the limit");
+            finish(&mut d, &mut h);
+            // A new start without a reset begins again.
+            let control = read(&mut d, &mut h, BASE + CONTROL);
+            write(&mut d, &mut h, BASE + CONTROL, control | START);
+            assert!(refuses(&mut d, &mut h), "after a new start");
+            h.ram[(OUTPUT_AT - RAM) as usize..].fill(0xee);
+            finish(&mut d, &mut h);
+            assert_eq!(
+                h.bytes(OUTPUT_AT, PART as usize).unwrap(),
+                whole[..PART as usize]
+            );
+            write(&mut d, &mut h, BASE + D_LIMIT, 0);
+            assert!(refuses(&mut d, &mut h), "with nothing to write");
+            write(&mut d, &mut h, BASE + D_LIMIT, PART as u32);
+            write(&mut d, &mut h, BASE + CONTROL, RESET);
+            assert!(refuses(&mut d, &mut h), "after a reset");
         }
 
         #[test]
@@ -1662,7 +1888,7 @@ mod tests {
         }
 
         #[test]
-        fn the_mask_holds_the_interrupt_and_a_short_limit_fails_the_run() {
+        fn the_mask_holds_the_interrupt_and_a_short_limit_stops_the_run() {
             let mut h = host();
             let size = stream(&mut h, 32, 16);
             let mut d = Decoder::wide("xp5-jpeg-decoder", BASE, IRQ, 10).unwrap();
