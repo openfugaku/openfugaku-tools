@@ -523,3 +523,77 @@ fn stock_query_control_must_match_the_update() {
     let error = prepare(&fixture.input, &fixture.selected).unwrap_err();
     assert!(error.to_string().contains("control differs"), "{error}");
 }
+
+fn staging(path: Value) -> Value {
+    json!({"address":"0x44000000","size":0x1000000,"attribute_index":1,"path":path})
+}
+fn block(address: &str, value: &str) -> Value {
+    json!([{"address":address,"value":value,"kind":"block"}])
+}
+
+#[test]
+fn staging_walk_from_the_root_becomes_live_word_checks() {
+    let mut words = Vec::new();
+    let range = staging_range(
+        &staging(block("0xbe008", "0x0060000040000605")),
+        0xbe000,
+        &mut words,
+    )
+    .unwrap();
+    assert_eq!((range.address, range.size), (0x4400_0000, 0x100_0000));
+    assert_eq!(words.len(), 1);
+    assert_eq!(
+        (words[0].address, words[0].value),
+        (0xbe008, 0x0060_0000_4000_0605)
+    );
+}
+
+#[test]
+fn staging_walk_refuses_other_entries_mappings_and_attributes() {
+    for (path, why) in [
+        (block("0xbe000", "0x0060000040000605"), "another root entry"),
+        (block("0xbe008", "0x0060000080000605"), "not identity"),
+        (block("0xbe008", "0x0060000040000609"), "attribute index 2"),
+        (block("0xbe008", "0x0060000040000685"), "read-only"),
+        (block("0xbe008", "0x0060000040000205"), "access flag clear"),
+        (block("0xbe008", "0x0060000040000607"), "table, not block"),
+        (json!([]), "empty walk"),
+    ] {
+        assert!(
+            staging_range(&staging(path), 0xbe000, &mut Vec::new()).is_err(),
+            "{why} must be refused"
+        );
+    }
+    let mut wide = staging(block("0xbe008", "0x0060000040000605"));
+    wide["address"] = json!("0x7f800000");
+    assert!(
+        staging_range(&wide, 0xbe000, &mut Vec::new()).is_err(),
+        "a range crossing the mapped block must be refused"
+    );
+}
+
+#[test]
+fn reader_objects_match_one_abi_and_staging_needs_the_longer_pair() {
+    let manifest = |request: u64, result: u64| {
+        json!({"symbols":[
+            {"name":"flash_reader_request","address":0x1000,"size":request},
+            {"name":"flash_reader_result","address":0x1040,"size":result},
+        ]})
+    };
+    for (request, result, staged, accepted) in [
+        (24, 40, false, true),
+        (40, 56, false, true),
+        (40, 56, true, true),
+        (24, 40, true, false),
+        (24, 56, false, false),
+        (40, 40, false, false),
+        (32, 40, false, false),
+    ] {
+        let objects = xp5_reader_objects(&manifest(request, result), staged, 0x1000, 0x100);
+        assert_eq!(
+            objects.ok(),
+            accepted.then_some((0x1000, 0x1040)),
+            "request {request}, result {result}, staged {staged}"
+        );
+    }
+}

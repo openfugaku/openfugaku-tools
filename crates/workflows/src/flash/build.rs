@@ -184,6 +184,92 @@ fn symbol(manifest: &Value, name: &str, size: Option<u64>, base: u64, count: u64
     Ok(address)
 }
 
+/// Request and result objects of an X-Processor 5 reader build. A reader with
+/// ABI 2 has the longer pair and still serves ABI 1; staging RAM needs it.
+fn xp5_reader_objects(manifest: &Value, staged: bool, base: u64, count: u64) -> Result<(u64, u64)> {
+    let request = one(list(manifest, "symbols")?, "name", "flash_reader_request")?;
+    let (request_size, result_size) = if staged || num(request, "size")? == 40 {
+        (40, 56)
+    } else {
+        (24, 40)
+    };
+    Ok((
+        symbol(
+            manifest,
+            "flash_reader_request",
+            Some(request_size),
+            base,
+            count,
+        )?,
+        symbol(
+            manifest,
+            "flash_reader_result",
+            Some(result_size),
+            base,
+            count,
+        )?,
+    ))
+}
+
+/// The callback profile's staging RAM for reader ABI 2. Its translation walk
+/// starts at the root table and must end in an identity-mapped, writable
+/// block or page with the profile's memory attribute index; every walked
+/// descriptor becomes a live word check.
+fn staging_range(staging: &Value, root: u64, words: &mut Vec<WordCheck>) -> Result<Range> {
+    const OUTPUT: u64 = 0x0000_ffff_ffff_f000;
+    let address = num(staging, "address")?;
+    let size = num(staging, "size")?;
+    let attribute = num(staging, "attribute_index")?;
+    let path = list(staging, "path")?;
+    check(
+        size != 0 && attribute < 8 && !path.is_empty() && path.len() <= 3,
+        "staging range or walk is empty",
+    )?;
+    let mut table = root;
+    for (level, row) in path.iter().enumerate() {
+        let shift = 30 - 9 * level as u64;
+        let at = num(row, "address")?;
+        let value = num(row, "value")?;
+        check(
+            at == table + 8 * ((address >> shift) & 0x1ff),
+            "staging walk does not follow the root table",
+        )?;
+        if level + 1 < path.len() {
+            check(
+                row["kind"] == "table" && value & 3 == 3,
+                "staging walk has a non-table step",
+            )?;
+            table = value & OUTPUT;
+        } else {
+            let span = 1u64 << shift;
+            let start = address & !(span - 1);
+            let (kind, low) = if level == 2 {
+                ("page", 3)
+            } else {
+                ("block", 1)
+            };
+            check(
+                row["kind"] == kind
+                    && value & 3 == low
+                    && (value >> 2) & 7 == attribute
+                    && value & (1 << 10) != 0
+                    && value & (1 << 7) == 0
+                    && value & OUTPUT & !(span - 1) == start
+                    && address
+                        .checked_add(size)
+                        .is_some_and(|end| end <= start + span),
+                "staging mapping is not identity, writable and of the profile's attribute",
+            )?;
+        }
+        words.push(WordCheck {
+            address: at,
+            size: 8,
+            value,
+        });
+    }
+    Ok(Range { address, size })
+}
+
 /// Verify source identities, executable mappings, symbols and the initial
 /// update-backed control without constructing a CPU or opening a device.
 pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artifact, Vec<u8>)> {
@@ -347,6 +433,14 @@ pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artif
         size: 4,
         value: 7,
     });
+    let staging = match profile.get("staging") {
+        None => None,
+        Some(staging) => Some(staging_range(
+            staging,
+            num(translation, "root")?,
+            &mut words,
+        )?),
+    };
     let stock_reader = flash
         .reader
         .as_ref()
@@ -396,6 +490,8 @@ pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artif
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let (request, result) =
+        xp5_reader_objects(&manifest, staging.is_some(), base, image.len() as u64)?;
     let payload = super::xp5::Payload {
         schema: 1,
         firmware_id: selected.firmware.id.clone(),
@@ -404,20 +500,8 @@ pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artif
         capacity,
         sha256: sha256(&image),
         entry,
-        request: symbol(
-            &manifest,
-            "flash_reader_request",
-            Some(24),
-            base,
-            image.len() as u64,
-        )?,
-        result: symbol(
-            &manifest,
-            "flash_reader_result",
-            Some(40),
-            base,
-            image.len() as u64,
-        )?,
+        request,
+        result,
         buffer: symbol(
             &manifest,
             "flash_reader_buffer",
@@ -449,6 +533,7 @@ pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artif
         checks,
         control_sha256: sha256(control),
         update_size: update_bytes.len() as u64,
+        staging,
     };
     payload.validate(flash, bulk, &image)?;
     Ok((
