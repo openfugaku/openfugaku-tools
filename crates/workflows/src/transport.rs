@@ -73,7 +73,9 @@ impl<'a> Transport<'a> {
                 .min()
                 .unwrap_or(1),
             Some(
-                BulkSource::Pattern { capacity, .. } | BulkSource::PatternZeroBase { capacity, .. },
+                BulkSource::Pattern { capacity, .. }
+                | BulkSource::PatternWideSource { capacity, .. }
+                | BulkSource::PatternZeroBase { capacity, .. },
             ) => *capacity,
             None => 1,
         };
@@ -406,6 +408,11 @@ mod tests {
                 wrapping: true,
             },
             BulkSource::Pattern {
+                registered_buffer: 0x1300,
+                source_state: 0x1400,
+                capacity: 65536,
+            },
+            BulkSource::PatternWideSource {
                 registered_buffer: 0x1300,
                 source_state: 0x1400,
                 capacity: 65536,
