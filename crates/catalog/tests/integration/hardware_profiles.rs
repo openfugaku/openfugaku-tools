@@ -75,6 +75,32 @@ fn x70_board_connects_window_analysis_completion() {
 }
 
 #[test]
+fn x100t_board_answers_window_analysis() {
+    // A multi-frame merge on the X100T writes 0xfff42000, the window-analysis
+    // block the X-E2S and X30 boards already declare.
+    let value = body_value("x100t");
+    let board = &value["hardware"]["board"];
+    let owners: Vec<_> = board["construction"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| {
+            n["windows"].as_array().unwrap().iter().any(|w| {
+                let base = w["base"].as_u64().unwrap();
+                (base..base + w["size"].as_u64().unwrap()).contains(&0xfff4_2000)
+            })
+        })
+        .collect();
+    assert_eq!(owners.len(), 1);
+    assert_eq!(owners[0]["model"]["kind"], "window-analysis");
+    assert_eq!(
+        board["native_device_inputs"]["window_analysis"]["kind"],
+        "window-analysis"
+    );
+    body("x100t").validate("x100t").unwrap();
+}
+
+#[test]
 fn exr2_x_e2_boards_answer_the_phase_detection_extractor() {
     // Stock AF writes the extractor control word 0xfff24004 (X-E2S 1.11 PC
     // 0x92f008, X-E2 4.11 PC 0x92ef04).
