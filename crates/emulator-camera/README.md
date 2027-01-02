@@ -73,6 +73,14 @@ whether the start reads the boot ROM. Each refusal names its gap. The catalog
 test `catalog_plans` plans every bundled firmware and lists the gap of each
 one that cannot open.
 
+The `sd-card-start` overlays of the X-H2S 7.30 and 7.31 and the X-M5 1.30 stop
+at such a gap: the start runs the boot ROM, and the catalog has no boot ROM
+identity for those firmwares. `plan` refuses before it reads any file, so naming
+a boot ROM file does not lift the refusal. `Board.from_inputs` in the
+[Python package](../../bindings/python/README.md) does not go through `plan`; it
+takes the caller's update, boot ROM and SD card image, and does not establish
+that the boot ROM belongs to that body.
+
 `open` then reads the firmware's files, builds the board, puts the cards in
 their slots and runs the camera to REC: EXR II from the firmware's observation
 facts, X-Processor 5 from its generated REC readiness record

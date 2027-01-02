@@ -224,7 +224,8 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     // (their SD card starts also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the
     // same startup on a reset stage that decodes section 6 in a shared routine), the X-S20 3.30's,
     // the GFX100 II 2.50's and GFX100S II 1.22's (which booted real bodies with this
-    // stock-selector startup), and the X100VI 1.31's (beside its card-resident setup).
+    // stock-selector startup), the X100VI 1.31's (beside its card-resident setup), and the
+    // X-H2S 7.31's (its SD boot v2 loader keeps the card routing the boot ROM left).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog.firmware_ids().filter(|id| {
         !matches!(
@@ -233,6 +234,7 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
                 | "xt5-432"
                 | "xh2-530"
                 | "xh2-533"
+                | "xh2s-731"
                 | "gfx100rf-114"
                 | "xs20-330"
                 | "gfx100ii-250"

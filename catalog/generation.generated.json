@@ -4915,6 +4915,18 @@
       }
     },
     {
+      "firmware_id": "xh2s-731",
+      "product": "X-H2S",
+      "version": "7.31",
+      "internal_version": null,
+      "tables": {
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
       "firmware_id": "xhalf-200",
       "product": "X half",
       "version": "2.00",
