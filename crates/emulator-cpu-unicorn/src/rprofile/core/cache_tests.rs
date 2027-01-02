@@ -447,8 +447,7 @@ fn thumb_maintenance_costs_the_same() {
         let (cpu, _, _backing) = cluster_with(Vec::new(), timing);
         words(&cpu, 0x1000, &[THUMB_DCCIMVAC, 0x0000_bf30]); // ...; wfi
         set(&cpu, arm::CORE[1], 0x4000);
-        set(&cpu, arm::CPSR, 0xf3);
-        let exit = run(&cpu, 0x1000, 100).unwrap();
+        let exit = run(&cpu, 0x1001, 100).unwrap();
         assert!(matches!(exit, Exit::Hint(Hint::WaitForInterrupt)));
         cpu.instruction_progress().unwrap()
     };

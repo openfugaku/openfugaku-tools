@@ -356,7 +356,7 @@ fn maintenance_ns_per_line() -> f64 {
     // What the counting loop, two instructions a count, did not get, less the
     // setup. The fill of the one line the setup stores to is left in.
     let walked = entries - 2 * count - setup - 1;
-    let instructions_per_second = f64::from(RATE.numerator) * 12e6;
+    let instructions_per_second = RATE.numerator as f64 * 12e6;
     walked as f64 / f64::from(WALK_LINES) / instructions_per_second * 1e9
 }
 
