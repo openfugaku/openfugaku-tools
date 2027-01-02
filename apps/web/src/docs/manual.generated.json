@@ -84,7 +84,7 @@
       "sections": [
         {
           "title": "Recommended Settings",
-          "markdown": "For faster start-up and response, open **SET-UP > POWER MANAGEMENT** and choose one of these:\n\n- **HIGH PERFORMANCE** set to **ON** focuses faster and shortens the time the camera takes to start after you switch it on.\n- **QUICK START** set to **10 MIN** or **23 MIN** keeps the camera ready for that long after you switch it off, so it starts shooting at once when you switch it back on.\n\nBoth use more battery. See [POWER MANAGEMENT](/docs/manual/power-management/).",
+          "markdown": "For faster start-up and response, open **SET-UP > POWER MANAGEMENT** and set **HIGH PERFORMANCE** to **ON**. The camera focuses faster and takes less time to start after you switch it on. It uses more battery.",
           "anchor": "recommended-settings",
           "cameras": [
             "X-E2",
@@ -95,6 +95,58 @@
             "X-T4",
             "X70"
           ]
+        },
+        {
+          "title": "Quick Start",
+          "markdown": "In **SET-UP > POWER MANAGEMENT**, set **QUICK START** to **10 MIN** or **23 MIN**. The camera stays ready for that long after you switch it off, so it starts shooting at once when you switch it back on. It uses more battery. See [POWER MANAGEMENT](/docs/manual/power-management/).",
+          "anchor": "quick-start",
+          "cameras": [
+            "X70"
+          ]
+        }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X70"
+          ],
+          "text": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X70** — center of the command control + Movie-record button / Function button (Fn1)\n\nLook for the Fujimod name in the upper-left corner of the display."
+        },
+        {
+          "cameras": [
+            "X-E2"
+          ],
+          "text": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X-E2** — center of the command dial + Function button (Fn7)\n\nLook for the Fujimod name in the upper-left corner of the display."
+        },
+        {
+          "cameras": [
+            "X-E2S"
+          ],
+          "text": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X-E2S** — center of the command dial + Function button (Fn7)\n\nLook for the Fujimod name in the upper-left corner of the display."
+        },
+        {
+          "cameras": [
+            "X-T4"
+          ],
+          "text": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X-T4** — Fn1 button + center of the rear command dial\n\nLook for the Fujimod name in the upper-left corner of the display."
+        },
+        {
+          "cameras": [
+            "X-E5"
+          ],
+          "text": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X-E5** — center of the front command dial + center of the rear command dial\n\nLook for the Fujimod name in the upper-left corner of the display."
+        },
+        {
+          "cameras": [
+            "X-S10"
+          ],
+          "text": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X-S10** — Q (quick menu) button + Movie recording button\n\nLook for the Fujimod name in the upper-left corner of the display."
+        },
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X-T20** — center of the rear command dial + Delete button\n\nLook for the Fujimod name in the upper-left corner of the display."
         }
       ]
     },
@@ -891,6 +943,20 @@
           },
           "media": null
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "In manual focus, use snap focus to return the lens to a preset distance, and focus peaking to see which edges are sharp. Use focus bracketing to take a series of pictures at different distances."
+        },
+        {
+          "cameras": [
+            "X-S10"
+          ],
+          "text": "In manual focus, use snap focus to return the lens to a preset distance. Use zone focus to see the near and far limits of sharp focus."
+        }
       ]
     },
     "focus-exposure-lock": {
@@ -983,6 +1049,14 @@
             "thanks": []
           },
           "media": null
+        }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-E2S"
+          ],
+          "text": "Use focus and exposure lock to keep the current focus distance or exposure while you recompose. Choose whether the lock lasts while you hold the button or until you press it again."
         }
       ]
     },
@@ -2129,6 +2203,20 @@
           ],
           "anchor": "lut-live-preview"
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "Select a film simulation or one of your own LUTs for the subject and lighting. Use film simulation bracketing to record several looks from a single exposure."
+        },
+        {
+          "cameras": [
+            "X-E5"
+          ],
+          "text": "Choose which film simulations appear when you pick one."
+        }
       ]
     },
     "film-editor": {
@@ -2175,6 +2263,14 @@
             "card": "film_editor_item",
             "options": []
           }
+        }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "Build your own film simulation and check its effect in live view as you work."
         }
       ]
     },
@@ -2673,6 +2769,14 @@
             "options": []
           }
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-S10"
+          ],
+          "text": "Use **SMOOTH SKIN EFFECT** to smooth skin tones."
+        }
       ]
     },
     "tone": {
@@ -3128,6 +3232,20 @@
             "card": "clarity_item",
             "options": []
           }
+        }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "Use **CLARITY** to adjust fine contrast. Check the result on a photograph at playback magnification."
+        },
+        {
+          "cameras": [
+            "X-E5"
+          ],
+          "text": "Use **GRAIN EFFECT** to add texture. Check the result on a photograph at playback magnification."
         }
       ]
     },
@@ -4045,6 +4163,14 @@
             "options": []
           }
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T4"
+          ],
+          "text": "Use **HALATION** in the **SHOOTING MENU** to add a glow around bright areas."
+        }
       ]
     },
     "noise-reduction": {
@@ -4538,6 +4664,14 @@
           ],
           "anchor": "focus-stack"
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T4"
+          ],
+          "text": "Use **MATTE** to add a solid border around JPEGs, or **PIXEL SHIFT** to take 20 photos for a program on a computer to merge."
+        }
       ]
     },
     "pixel-mapping": {
@@ -4790,6 +4924,14 @@
             "thanks": []
           },
           "media": null
+        }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "Display a photo that has a RAW file in playback and press **Q** to open the RAW editor. Adjust the picture, then choose **SAVE JPEG**."
         }
       ]
     },
@@ -5988,6 +6130,14 @@
           },
           "media": null
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "Open **EDIT/SAVE CUSTOM SETTING** to edit recipes over live view. Keep up to seven of them on **C1** to **C7**, and scan a QR code to add a shared recipe."
+        }
       ]
     },
     "recipe-in-exif": {
@@ -6763,6 +6913,20 @@
             "X-T4"
           ],
           "anchor": "supersampling"
+        }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T4"
+          ],
+          "text": "Choose **4K 3:2** or **FHD 3:2** to record from the full height of the sensor. Use **SUPERSAMPLING** for finer detail in Full HD movies."
+        },
+        {
+          "cameras": [
+            "X-S10"
+          ],
+          "text": "Use **MOVIE SET-UP** to choose a film simulation for movies."
         }
       ]
     },
@@ -7759,6 +7923,14 @@
           },
           "media": null
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T20"
+          ],
+          "text": "Use **APPEARANCE** to choose the theme, text size and colors of the menus."
+        }
       ]
     },
     "playback": {
@@ -7792,7 +7964,7 @@
         },
         {
           "title": "Focal Playback",
-          "markdown": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.\n\nMenu: **PLAYBACK > Focal Playback**",
+          "markdown": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.\n\nMenu: **PLAYBACK**",
           "cameras": [
             "X-T20"
           ],
@@ -7804,7 +7976,14 @@
       "title": "TOUCH SCREEN SETTING",
       "summary": "Use touch to operate menus and choose options.",
       "introduction": "Enable touch in **TOUCH SCREEN SETTING**, then tap a menu row, tab, or option to select it. Tap outside an open pop-up to close it.",
-      "sections": []
+      "sections": [],
+      "cameras": [
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ]
     },
     "hide-features": {
       "title": "HIDE FEATURES",
@@ -9104,6 +9283,14 @@
           },
           "media": null
         }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T4"
+          ],
+          "text": "Use **POWER MANAGEMENT** to adjust power and standby settings."
+        }
       ]
     },
     "performance": {
@@ -9389,6 +9576,14 @@
             "thanks": []
           },
           "media": null
+        }
+      ],
+      "introductions": [
+        {
+          "cameras": [
+            "X-T4"
+          ],
+          "text": "Use **BUILD OVERLAY** to show the running build on the display."
         }
       ]
     }
