@@ -375,6 +375,7 @@ hardware qualification.
 | [X-T50 1.32](XT50.md)           | C1–C7 | Selected properties and names                       |
 | [GFX100S 2.13](BANK_REPORTS.md) | C1–C6 | Limited to reported encodings and applicable fields |
 | [X-M5 1.30](BANK_REPORTS.md)    | C1–C4 | Limited to reported encodings and applicable fields |
+| [X100V 3.01](BANK_REPORTS.md)   | C1–C7 | Limited to directly USB-qualified encodings and applicable fields |
 
 These maps read all 23 bank properties and expose no live writes. An empty
 value map preserves raw bytes without guessing their meaning. A readable

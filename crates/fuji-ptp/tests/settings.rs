@@ -427,7 +427,15 @@ fn unsigned_noise_reduction_codes_do_not_sign_extend_negative_menu_steps() {
 
 #[test]
 fn grain_off_alias_decodes_without_writing_readback_code() {
-    let caps = caps();
+    // The 6/7-reads-as-OFF alias is scoped to the bodies it was measured on
+    // (settings.rs's grain_alias_qualified); the default X100VI fixture here
+    // is not one of them, so this must use a qualified profile.
+    let caps = Capabilities::documented(Identity {
+        model: "X-M5".into(),
+        firmware: "1.30".into(),
+        serial: "synthetic".into(),
+    })
+    .unwrap();
     for code in [6, 7] {
         let snapshot = Snapshot {
             identity: caps.identity.clone(),
@@ -907,7 +915,10 @@ fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes()
             slot.insert(0xd18d, name);
             slot.insert(0xd190, vec![255, 255]);
             slot.insert(0xd191, vec![1, 0]);
-            slot.insert(0xd195, vec![6, 0]); // OFF alias, retain exact bytes.
+            // Canonical STRONG SMALL. This fixture's identity (X-H2 5.20) is
+            // not Grain-OFF-alias-qualified, so a 6/7 sentinel here would no
+            // longer decode; the alias itself has its own dedicated test.
+            slot.insert(0xd195, vec![3, 0]);
         }
         let mut session = Session::open(camera).await.unwrap();
         let original = archive::capture(&mut session, &caps).await.unwrap();
@@ -917,7 +928,7 @@ fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes()
         let document: serde_json::Value = serde_json::from_str(&text).unwrap();
         let inspected = parsed.slot(&caps, 1).unwrap();
         assert_eq!(inspected.name, long_name);
-        assert_eq!(inspected.snapshot.values[&Setting::Grain], [6, 0]);
+        assert_eq!(inspected.snapshot.values[&Setting::Grain], [3, 0]);
         assert_eq!(
             inspected.snapshot.values[&Setting::DynamicRange],
             [255, 255]
@@ -937,9 +948,10 @@ fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes()
             serde_json::json!([255, 255])
         );
         assert_eq!(
-            document["slots"]["1"]["preserved"]["Grain"],
-            serde_json::json!([6, 0])
+            document["slots"]["1"]["values"]["Grain"],
+            serde_json::json!({"Choice": "STRONG SMALL"})
         );
+        assert!(document["slots"]["1"]["preserved"].get("Grain").is_none());
         assert!(
             parsed
                 .diff(&original, &caps)
@@ -962,7 +974,7 @@ fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes()
         let saved = read_slot(&mut session, &caps, 1).await.unwrap();
         assert_eq!(saved.name, long_name);
         assert_eq!(saved.snapshot.values[&Setting::DynamicRange], [255, 255]);
-        assert_eq!(saved.snapshot.values[&Setting::Grain], [6, 0]);
+        assert_eq!(saved.snapshot.values[&Setting::Grain], [3, 0]);
         let error = rename_slot(
             &mut session,
             &caps,
@@ -990,6 +1002,44 @@ fn archives_preserve_long_names_and_inactive_sentinels_without_widening_writes()
         opaque["slots"]["1"]["preserved"]["Sharpness"] = serde_json::json!([255, 127]);
         let opaque = Archive::from_json(&opaque.to_string(), &caps).unwrap();
         assert!(opaque.diff(&original, &caps).is_err());
+    });
+}
+
+#[test]
+fn x100v_grain_anomaly_survives_capture_json_roundtrip_and_slot_inspection() {
+    // BANK_REPORTS.md: a live X100V bank read raw Grain 6, outside this
+    // body's own one-choice qualified set ([3]) and outside the generic
+    // five-choice enum's own meaning for that body. It must stay opaque
+    // through the whole archive pipeline, not just through `recipe()`.
+    use fujimod_fuji_ptp::archive::{self, Archive};
+    block_on(async {
+        let mut caps = Capabilities::documented(Identity {
+            model: "X100V".into(),
+            firmware: "3.01".into(),
+            serial: "synthetic".into(),
+        })
+        .unwrap();
+        caps.properties.retain(|setting, _| *setting == Setting::Grain);
+        caps.write_order.clear();
+        let mut camera = Camera::new();
+        camera.model = "X100V".into();
+        camera.firmware = "3.01".into();
+        for slot in camera.slots.values_mut() {
+            slot.insert(0xd195, vec![6, 0]);
+        }
+        let mut s = Session::open(camera).await.unwrap();
+        let captured = archive::capture(&mut s, &caps).await.unwrap();
+        let text = captured.to_json().unwrap();
+        let parsed = Archive::from_json(&text, &caps).unwrap();
+        assert_eq!(text, parsed.to_json().unwrap());
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            document["slots"]["1"]["preserved"]["Grain"],
+            serde_json::json!([6, 0])
+        );
+        assert!(document["slots"]["1"]["values"].get("Grain").is_none());
+        let inspected = parsed.slot(&caps, 1).unwrap();
+        assert_eq!(inspected.snapshot.values[&Setting::Grain], [6, 0]);
     });
 }
 

@@ -214,10 +214,7 @@ impl Snapshot {
             .iter()
             .filter_map(|(key, raw)| {
                 if *key == Setting::Grain
-                    && caps
-                        .properties
-                        .get(key)
-                        .is_some_and(|p| !p.values.is_empty())
+                    && grain_alias_qualified(caps)
                     && matches!(raw.as_slice(), [6, 0] | [7, 0])
                 {
                     return Some((*key, Value::Choice("OFF".into())));
@@ -436,18 +433,23 @@ async fn execute<T: Transport>(
     }
     Ok(())
 }
+// The camera-reported 6/7 "remembers last size" alias for Grain OFF is only
+// qualified for bodies where a real recovery write/round-trip confirmed it.
+// Elsewhere (e.g. X100V, where raw 6 is an unresolved anomaly, not a
+// confirmed OFF alias) it must stay opaque. See BANK_REPORTS.md.
+fn grain_alias_qualified(caps: &Capabilities) -> bool {
+    matches!(
+        (
+            caps.identity.model.as_str(),
+            caps.identity.firmware.as_str()
+        ),
+        ("X-T50", "1.32") | ("X-M5", "1.30") | ("GFX100S", "2.13")
+    )
+}
 // In these measured bank profiles OFF retains the last grain size. Sending
 // the saved 6/7 directly is refused. See XT50.md and BANK_REPORTS.md.
 fn remembered_grain(caps: &Capabilities, source: &Snapshot) -> Option<u8> {
-    if !matches!(source.target, Target::Slot(_))
-        || !matches!(
-            (
-                caps.identity.model.as_str(),
-                caps.identity.firmware.as_str()
-            ),
-            ("X-T50", "1.32") | ("X-M5", "1.30") | ("GFX100S", "2.13")
-        )
-    {
+    if !matches!(source.target, Target::Slot(_)) || !grain_alias_qualified(caps) {
         return None;
     }
     match source.values.get(&Setting::Grain)?.as_slice() {
@@ -688,6 +690,7 @@ impl Capabilities {
                 | ("X-M5", "1.30")
                 | ("GFX100S", "2.13")
                 | ("X-T30 II", "2.04")
+                | ("X100V", "3.01")
                 | ("GFX100RF", _)
         ) {
             return Err("no documented settings profile for this model/firmware".into());
@@ -1020,7 +1023,7 @@ impl Capabilities {
         };
         match caps.identity.model.as_str() {
             "X-T50" => xt50::configure(&mut caps)?,
-            "X-M5" | "GFX100S" => owner_reports::configure(&mut caps)?,
+            "X-M5" | "GFX100S" | "X100V" => owner_reports::configure(&mut caps)?,
             _ => {}
         }
         Ok(caps)
