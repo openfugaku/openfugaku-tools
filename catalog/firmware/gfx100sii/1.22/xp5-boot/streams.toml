@@ -1,0 +1,26 @@
+update_sha256 = "b34993675968317ad2da9898e151ab3c1a04ff4a4b8fc769f1cb55107bf7f9a9"
+verification = []
+
+[[sections]]
+name = "loader-00080274"
+address = 262144
+size = 123584
+dat_offset = 524916
+encoding = "raw"
+sha256 = "6e0a2867c2a512f90dc8e604c4f265364439e730661573a01f1445ebd5a9a12b"
+
+[[sections]]
+name = "stream-004a0274"
+address = 18616320
+size = 12853248
+dat_offset = 4850292
+encoding = "method4"
+sha256 = "918d517f28d1caeaac11a38d278d842656582fc192ab91f45a60bf060657f589"
+
+[[sections]]
+name = "stream-00c20274"
+address = 47267840
+size = 22609920
+dat_offset = 12714612
+encoding = "method4"
+sha256 = "b7a32a1c6b5136f6273bbe4b4ddf528a4532f2573c84f35b600407874c58638d"

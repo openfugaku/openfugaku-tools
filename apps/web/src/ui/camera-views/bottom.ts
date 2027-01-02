@@ -59,6 +59,7 @@ const sideStorage = new Set([
   'GFX 50R',
   'GFX 50S',
   'GFX100S',
+  'GFX100S II',
   'GFX100 II',
   'GFX100RF',
 ]);
@@ -80,6 +81,7 @@ const deepGrip = new Set([
   'X-H2',
   'X-H2S',
   'GFX100S',
+  'GFX100S II',
   'GFX100 II',
 ]);
 const fixedLens = new Set([
