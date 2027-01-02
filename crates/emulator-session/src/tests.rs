@@ -80,6 +80,7 @@ fn card_session_with_media(
             write_busy_ticks: 0,
             retained_registers: vec![],
             write_protect_pin: false,
+            data_faults: vec![],
         },
         sdhc::Wiring {
             card,

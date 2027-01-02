@@ -12,9 +12,10 @@
 //! - after a write the card may start internal garbage collection
 //!   (`gc_permille`, `gc_us`): the next data command waits until it ends.
 //!
-//! Ranges are inclusive [min, max] microseconds, drawn uniformly. The model
-//! state (random stream, busy deadline, statistics) is not checkpointed; a
-//! restored run restarts the stream from `seed`.
+//! Ranges are inclusive [min, max] microseconds, drawn uniformly. The SD
+//! host's checkpoint holds the configuration and the model state (random
+//! stream, busy deadline, statistics): a restored run continues the sequence
+//! of the run it was saved from, and a host with another timing refuses it.
 use serde::{Deserialize, Serialize};
 
 fn d48() -> u64 {
@@ -43,7 +44,7 @@ pub struct Latency {
     #[serde(default)]
     pub trace_us: u64,
 }
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Stats {
     pub commands: u64,
     pub reads: u64,
@@ -56,6 +57,7 @@ pub struct Stats {
     pub busy_ticks: u64,
     pub max_ticks: u64,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Model {
     pub cfg: Latency,
     state: u64,
@@ -135,8 +137,8 @@ impl Model {
                 None => {}
             }
         }
-        // GC holds the card busy: a DMA write waits before it starts, a PIO
-        // write before its final transfer complete.
+        // GC holds the card busy: a read or a DMA write waits before it
+        // starts, a PIO write before its final transfer complete.
         let gc_wait = |m: &mut Self, at: u64| -> u64 {
             if m.busy_until > at {
                 m.stats.gc_waits += 1;
@@ -149,6 +151,7 @@ impl Model {
             t += self.draw(self.cfg.command_us);
         } else if write == Some(false) {
             if phase == 0 || phase == 1 {
+                t += gc_wait(self, now);
                 t += self.draw(self.cfg.read_access_us);
                 if phase == 0 {
                     t += self.draw(self.cfg.command_us);

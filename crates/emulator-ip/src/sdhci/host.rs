@@ -12,7 +12,9 @@ use fujimod_emulator_devices::parts::card_contacts::Contacts;
 use fujimod_emulator_devices::parts::pins::{LowHistory, OutputLowHistory, Pin};
 use fujimod_emulator_devices::parts::read_fifo::ReadFifo;
 use fujimod_emulator_devices::parts::sd_card::Card;
-use fujimod_emulator_devices::parts::sd_card::faults::{DataDirection, DataFault, DataFaultEvent};
+use fujimod_emulator_devices::parts::sd_card::faults::{
+    DataDirection, DataFault, DataFaultEvent, DataFaultKind,
+};
 use fujimod_emulator_devices::storage_reads::StorageReads;
 use fujimod_emulator_devices::{Cx, Device, bus::InterruptLine};
 use serde::{Deserialize, Serialize};
@@ -118,6 +120,10 @@ pub struct Options {
     /// card still reaches the medium.
     #[serde(default)]
     pub write_protect_pin: bool,
+    /// Faults declared from power-on, as [`SdHost::inject_data_fault`] adds
+    /// them later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_faults: Vec<DataFault>,
 }
 /// See [`Options::speed_dividers`].
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -226,7 +232,13 @@ struct Request {
     phase: Phase,
     due: Option<u64>,
     command: u8,
+    /// Byte position at which the transfer fails, and how.
     fault: Option<usize>,
+    #[serde(default, skip_serializing_if = "crc_error")]
+    fault_kind: DataFaultKind,
+}
+fn crc_error(kind: &DataFaultKind) -> bool {
+    *kind == DataFaultKind::CrcError
 }
 fn read_media(
     card: &Card,
@@ -258,6 +270,10 @@ pub struct SdHost {
     access_mode: u8,
     response: [u8; 16],
     request: Option<Request>,
+    /// A data transfer the card stopped answering. It holds the data line until
+    /// the driver resets the lines or stops it with CMD12 or CMD0; commands
+    /// without data still run.
+    silent: Option<Request>,
     fifo: ReadFifo,
     status_reads: [Arc<AtomicU16>; 2],
     scratch: Box<[u8]>,
@@ -433,7 +449,8 @@ impl SdHost {
             .clone()
             .map(super::latency::Model::new)
             .transpose()?;
-        Ok(Self {
+        let declared_faults = options.data_faults.clone();
+        let mut host = Self {
             latency,
             rom_initialized: options.initialized_by_boot_rom,
             supply: None,
@@ -453,6 +470,7 @@ impl SdHost {
             access_mode: 0,
             response: [0; 16],
             request: None,
+            silent: None,
             fifo: ReadFifo::new(512)?,
             status_reads: std::array::from_fn(|_| Arc::new(AtomicU16::new(0))),
             scratch: vec![0; 512 * 1024].into_boxed_slice(),
@@ -463,15 +481,20 @@ impl SdHost {
             vendor: [0; 8],
             address_high: 0,
             retained,
-        })
+        };
+        for fault in declared_faults {
+            host.inject_data_fault(fault)?;
+        }
+        Ok(host)
     }
-    /// Declare a data CRC failure for later multi-block transfers.
+    /// Declare a failure of later multi-block transfers.
     pub fn inject_data_fault(&mut self, fault: DataFault) -> Result<(), String> {
         if self.busy() {
             return Err("configure SD data faults while the host is idle".into());
         }
         if fault.sector.is_some_and(|s| s >= self.card.sectors())
             || fault.after_sectors > 0xffff
+            || fault.kind == DataFaultKind::LostCompletion && fault.after_sectors != 0
             || !(1..=0x10000).contains(&fault.occurrences)
             || self.faults.len() >= MAX_DATA_FAULTS
         {
@@ -505,16 +528,26 @@ impl SdHost {
             let cursor = (i64::from(f.sector.unwrap_or(first)) - i64::from(first)
                 + i64::from(f.after_sectors))
                 * 512;
-            (f.direction == direction && (0..r.quantity as i64).contains(&cursor))
-                .then_some((index, cursor as usize))
+            (f.direction == direction && (0..r.quantity as i64).contains(&cursor)).then_some((
+                index,
+                match f.kind {
+                    DataFaultKind::CrcError | DataFaultKind::NoAnswer => cursor as usize,
+                    DataFaultKind::LostCompletion => r.quantity,
+                },
+            ))
         }) else {
             return Ok(());
         };
-        if r.transfer == Transfer::PioRead && cursor != 0 {
+        let fault = &mut self.faults[index];
+        if fault.after_transfers != 0 {
+            fault.after_transfers -= 1;
+            return Ok(());
+        }
+        if r.transfer == Transfer::PioRead && cursor != 0 && fault.kind == DataFaultKind::CrcError {
             return Err("partial PIO read data CRC faults are not modeled".into());
         }
         r.fault = Some(cursor);
-        let fault = &mut self.faults[index];
+        r.fault_kind = fault.kind;
         fault.occurrences -= 1;
         if fault.occurrences == 0 {
             self.faults.remove(index);
@@ -532,8 +565,11 @@ impl SdHost {
             self.regs.set(0x30, self.regs.get(0x30) | ERROR_INTERRUPT);
         }
     }
-    /// Data CRC error status ends the transfer at the failing byte position.
-    fn data_error(&mut self, cx: &mut Cx<'_>, r: Request) -> Result<(), String> {
+    /// The transfer reached its failing byte position. A data CRC error ends
+    /// it with error status. A silent card leaves the transfer open with no
+    /// deadline: only the driver ends it. `respond`: its command
+    /// response was not reported yet.
+    fn fail_data(&mut self, cx: &mut Cx<'_>, r: Request, respond: bool) -> Result<(), String> {
         let sector = match r.payload {
             Payload::Read(first) | Payload::Write(first) => first,
             _ => unreachable!(),
@@ -542,12 +578,21 @@ impl SdHost {
             self.fault_history.remove(0);
         }
         self.fault_history.push(DataFaultEvent {
+            kind: r.fault_kind,
             command: r.command,
             sector,
             transferred: r.cursor,
         });
-        self.latch_error(DATA_CRC_ERROR);
-        self.finish(cx, r, 0)
+        if r.fault_kind == DataFaultKind::CrcError {
+            self.latch_error(DATA_CRC_ERROR);
+            return self.finish(cx, r, 0);
+        }
+        self.app = r.app;
+        self.silent = Some(r);
+        if respond {
+            self.latch_normal(1);
+        }
+        self.signal(cx)
     }
     pub fn card(&self) -> &Card {
         &self.card
@@ -563,6 +608,7 @@ impl SdHost {
     /// A reset input pulse: the same effect as Software Reset For All.
     pub fn hardware_reset(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         self.request = None;
+        self.silent = None;
         self.rom_fifo_ready = false;
         self.regs = Registers::new();
         self.response = [0; 16];
@@ -570,7 +616,7 @@ impl SdHost {
         self.signal(cx)
     }
     pub fn busy(&self) -> bool {
-        self.request.is_some() || self.rom_fifo_ready
+        self.request.is_some() || self.silent.is_some() || self.rom_fifo_ready
     }
     pub fn replace_card(&mut self, mut card: Card) -> Result<Card, String> {
         if self.busy() {
@@ -614,10 +660,16 @@ impl SdHost {
             State::Ready => 1,
             State::Identification => 2,
             State::Standby => 3,
-            State::Transfer => 4,
+            State::Transfer => match self.silent.as_ref().map(|r| r.payload) {
+                None => 4,
+                Some(Payload::Write(_)) => 6,
+                Some(_) => 5,
+            },
         };
         state << 9
-            | if self.state == State::Transfer || self.options.protocol == Protocol::Rom {
+            | if self.state == State::Transfer && self.silent.is_none()
+                || self.options.protocol == Protocol::Rom
+            {
                 0x100
             } else {
                 0
@@ -732,6 +784,7 @@ impl SdHost {
             due: None,
             command,
             fault: None,
+            fault_kind: DataFaultKind::CrcError,
         };
         let mut response = self.r1();
         let rca = (self.options.rca as u32) << 16;
@@ -964,7 +1017,11 @@ impl SdHost {
     }
     fn start(&mut self, cx: &mut Cx<'_>, word: u32) -> Result<(), String> {
         let rom = self.options.protocol == Protocol::Rom;
-        if self.busy() || self.regs.get(0x30) != 0 || self.regs.get(0x32) != 0 {
+        if self.request.is_some()
+            || self.rom_fifo_ready
+            || self.regs.get(0x30) != 0
+            || self.regs.get(0x32) != 0
+        {
             return Err("SD command requires idle controller and cleared status".into());
         }
         let clock = self.clocks.read(cx, self.options.base + 0x2c, 2);
@@ -1011,6 +1068,14 @@ impl SdHost {
         self.observe_supply();
         let argument = self.regs.word(8);
         let mut r = self.plan(word, argument)?;
+        if let Some(open) = &self.silent
+            && (r.quantity != 0 || r.command == 7)
+        {
+            return Err(format!(
+                "SD CMD{} needs the data line that the unanswered CMD{} holds",
+                r.command, open.command
+            ));
+        }
         if rom && r.command != 17 && word as u16 != 0 {
             return Err("ROM non-data command has transfer mode bits".into());
         }
@@ -1090,6 +1155,9 @@ impl SdHost {
         let ticks = self.delay(cx.now(), &r, 0, false);
         r.due = Some(cx.now().checked_add(ticks).ok_or("SD deadline overflow")?);
         self.select_fault(&mut r)?;
+        if matches!(r.command, 0 | 12) {
+            self.silent = None;
+        }
         self.regs.put_word(12, word);
         self.request = Some(r);
         Ok(())
@@ -1185,7 +1253,7 @@ impl SdHost {
                 // The card returns a block's CRC status after it has received
                 // the block, and does not program a block it rejects.
                 if r.fault == Some(r.cursor) {
-                    return self.data_error(cx, r);
+                    return self.fail_data(cx, r, false);
                 }
                 if let Payload::Write(first) = r.payload {
                     self.card.write_bytes(
@@ -1197,8 +1265,11 @@ impl SdHost {
             }
             let block = pio_block(&r);
             self.regs.set(6, ((r.quantity - r.cursor) / block) as u16);
-            if r.transfer == Transfer::PioRead && r.fault == Some(r.cursor) {
-                return self.data_error(cx, r);
+            if r.fault == Some(r.cursor)
+                && (r.transfer == Transfer::PioRead || r.cursor == r.quantity)
+            {
+                let respond = r.phase == Phase::Command;
+                return self.fail_data(cx, r, respond);
             }
             if r.cursor == r.quantity {
                 return self.end_data(cx, r, 2);
@@ -1236,8 +1307,10 @@ impl SdHost {
             self.latch_normal(status);
             return self.signal(cx);
         }
+        // The first DMA step also reports the command response.
+        let respond = r.cursor == 0;
         if r.fault == Some(r.cursor) {
-            return self.data_error(cx, r);
+            return self.fail_data(cx, r, respond);
         }
         let boundary = 4096usize << (self.regs.get(4) >> 12 & 7);
         let address = r
@@ -1276,7 +1349,7 @@ impl SdHost {
         );
         self.regs.put_word(0, r.address + r.cursor as u32);
         if r.fault == Some(r.cursor) {
-            return self.data_error(cx, r);
+            return self.fail_data(cx, r, respond);
         }
         if r.cursor < r.quantity {
             r.phase = Phase::Boundary;
@@ -1389,26 +1462,10 @@ impl SdHost {
             };
         }
         if offset == 0x24 {
-            return 0x20000
-                | if self.contacts.present() { 0x10000 } else { 0 }
-                | if self.options.write_protect_pin && self.contacts.locked_card() {
-                    WRITE_PROTECT_PIN
-                } else {
-                    0
-                }
-                | self.request.as_ref().map_or(0, |r| {
-                    if r.phase == Phase::Ready {
-                        if r.transfer == Transfer::PioWrite {
-                            0x403
-                        } else {
-                            0x803
-                        }
-                    } else if r.quantity != 0 || matches!(r.command, 7 | 12) {
-                        3
-                    } else {
-                        1
-                    }
-                });
+            return self.present_state();
+        }
+        if offset == 0x26 {
+            return self.present_state() >> 16 | self.line_levels();
         }
         if (16..32).contains(&offset) {
             let count = size as usize;
@@ -1420,6 +1477,39 @@ impl SdHost {
             4 => self.regs.word(offset) as u64,
             2 => self.regs.get(offset) as u64,
             _ => (self.regs.get(offset & !1) >> ((offset % 2) * 8) & 255) as u64,
+        }
+    }
+    fn present_state(&self) -> u64 {
+        0x20000
+            | if self.contacts.present() { 0x10000 } else { 0 }
+            | if self.options.write_protect_pin && self.contacts.locked_card() {
+                WRITE_PROTECT_PIN
+            } else {
+                0
+            }
+            | if self.silent.is_some() { 2 } else { 0 }
+            | self.request.as_ref().map_or(0, |r| {
+                if r.phase == Phase::Ready {
+                    if r.transfer == Transfer::PioWrite {
+                        0x403
+                    } else {
+                        0x803
+                    }
+                } else if r.quantity != 0 || matches!(r.command, 7 | 12) {
+                    3
+                } else {
+                    1
+                }
+            })
+    }
+    /// The upper half of Present State's pulled-up data lines (bits 20..23)
+    /// and command line (bit 24), low while a request uses them. The 32-bit
+    /// read does not report them.
+    fn line_levels(&self) -> u64 {
+        match &self.request {
+            None => 0x1f0,
+            Some(r) if r.quantity != 0 || matches!(r.command, 7 | 12) => 0,
+            Some(_) => 0xf0,
         }
     }
     fn publish_reads(&self) {
@@ -1468,6 +1558,7 @@ impl SdHost {
                         | (20, 4)
                         | (24, 4)
                         | (28, 4)
+                        | (0x26, 2)
                         | (0x28, 4)
                         | (0x30, 4)
                         | (0x34, 4)
@@ -1511,7 +1602,11 @@ impl SdHost {
         value: u32,
     ) -> Result<(), String> {
         let rom = self.options.protocol == Protocol::Rom;
-        if offset == 0x24 || offset == 0x3c || offset == 0x44 || (16..32).contains(&offset) {
+        if matches!(offset, 0x24 | 0x26)
+            || offset == 0x3c
+            || offset == 0x44
+            || (16..32).contains(&offset)
+        {
             return Err("SD response/present-state/auto-command status is read-only".into());
         }
         if offset == 0x20 {
@@ -1538,6 +1633,7 @@ impl SdHost {
             }
             if value & if offset == 0x2f { 7 } else { 0x700 } != 0 {
                 self.request = None;
+                self.silent = None;
                 self.rom_fifo_ready = false;
                 self.regs.set(0x30, 0);
                 self.regs.set(0x32, 0);
@@ -1668,6 +1764,8 @@ struct Snapshot {
     access_mode: u8,
     response: [u8; 16],
     request: Option<Request>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    silent: Option<Request>,
     #[serde(with = "fujimod_emulator_devices::checkpoint::array")]
     fifo: [u8; 512],
     #[serde(with = "fujimod_emulator_devices::checkpoint::bytes")]
@@ -1678,6 +1776,8 @@ struct Snapshot {
     fault_history: Vec<DataFaultEvent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     retained: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latency: Option<super::latency::Model>,
 }
 impl Device for SdHost {
     fn future_deadline_is_stable(&self) -> bool {
@@ -1717,6 +1817,8 @@ impl Device for SdHost {
             access_mode: u8,
             response: [u8; 16],
             request: &'a Option<Request>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            silent: &'a Option<Request>,
             fifo: &'a [u8],
             #[serde(with = "fujimod_emulator_devices::checkpoint::bytes")]
             scratch: &'a [u8],
@@ -1726,6 +1828,8 @@ impl Device for SdHost {
             fault_history: &'a [DataFaultEvent],
             #[serde(skip_serializing_if = "<[u32]>::is_empty")]
             retained: &'a [u32],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            latency: &'a Option<super::latency::Model>,
         }
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             self.name(),
@@ -1749,6 +1853,7 @@ impl Device for SdHost {
                 access_mode: self.access_mode,
                 response: self.response,
                 request: &self.request,
+                silent: &self.silent,
                 fifo: &fifo,
                 scratch: &self.scratch,
                 fifo_position,
@@ -1756,6 +1861,7 @@ impl Device for SdHost {
                 faults: &self.faults,
                 fault_history: &self.fault_history,
                 retained: &self.retained,
+                latency: &self.latency,
             },
         )
     }
@@ -1772,6 +1878,9 @@ impl Device for SdHost {
         }
         if state.retained.len() != self.options.retained_registers.len() {
             return Err("SD retained register declaration differs".into());
+        }
+        if state.latency.as_ref().map(|model| &model.cfg) != self.options.latency.as_ref() {
+            return Err("SD card timing differs".into());
         }
         state
             .reads
@@ -1804,23 +1913,27 @@ impl Device for SdHost {
         self.access_mode = s.access_mode;
         self.response = s.response;
         self.request = s.request;
+        self.silent = s.silent;
         self.scratch = s.scratch;
         self.rom_fifo_ready = s.rom_fifo_ready;
         self.faults = s.faults;
         self.fault_history = s.fault_history;
         self.retained = s.retained;
+        self.latency = s.latency;
         self.publish_reads();
         Ok(())
     }
 
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
         let (fifo, fifo_position) = self.fifo.snapshot();
-        let request = self.request.as_ref().map(|r| {
+        let describe = |r: &Request| {
             let payload = match r.payload {
                 Payload::None => serde_json::json!({"kind":"none"}),
                 Payload::Read(lba) => serde_json::json!({"kind":"read","lba":lba}),
                 Payload::Write(lba) => serde_json::json!({"kind":"write","lba":lba}),
-                Payload::Metadata { bytes, len } => serde_json::json!({"kind":"metadata","bytes":fujimod_emulator_devices::state::bytes(&bytes),"len":len}),
+                Payload::Metadata { bytes, len } => {
+                    serde_json::json!({"kind":"metadata","bytes":fujimod_emulator_devices::state::bytes(&bytes),"len":len})
+                }
             };
             let mut value = serde_json::json!({"state":r.state,"app":r.app,"block_length":r.block_length,"bus_width":r.bus_width,"response":r.response,
                 "payload":payload,"transfer":r.transfer,"quantity":r.quantity,"cursor":r.cursor,"address":r.address,"phase":r.phase,
@@ -1828,8 +1941,12 @@ impl Device for SdHost {
             if r.address_high != 0 {
                 value["address_high"] = r.address_high.into();
             }
+            if !crc_error(&r.fault_kind) {
+                value["fault_kind"] = serde_json::json!(r.fault_kind);
+            }
             value
-        });
+        };
+        let request = self.request.as_ref().map(describe);
         let mut value = serde_json::json!({"reads":self.reads,"card":self.card.state(),"contacts":[self.contacts.present(),self.contacts.protected()],"registers":self.regs.0.as_slice(),
             "clocks":self.clocks.save(),"state":self.state,"app":self.app,"block_length":self.block_length,"bus_width":self.bus_width,
             "response":self.response,"request":request,"fifo":fujimod_emulator_devices::state::bytes(&fifo),"scratch":fujimod_emulator_devices::state::bytes(&self.scratch),
@@ -1845,6 +1962,12 @@ impl Device for SdHost {
         }
         if self.address_high != 0 {
             value["address_high"] = self.address_high.into();
+        }
+        if let Some(r) = &self.silent {
+            value["silent"] = describe(r);
+        }
+        if let Some(model) = &self.latency {
+            value["latency"] = serde_json::json!(model);
         }
         Ok(value)
     }
@@ -1972,7 +2095,7 @@ impl Device for SdHost {
                 "sectors":self.card.sectors(), "revision":self.card.revision(),
                 "dirty_sectors":self.card.dirty_sectors()},
             "busy":self.busy(), "response":self.response, "registers":self.regs.0.as_slice(),
-            "request":self.request.as_ref().map(|r| serde_json::json!({"command":r.command,
+            "request":self.request.as_ref().or(self.silent.as_ref()).map(|r| serde_json::json!({"command":r.command,
                 "cursor":r.cursor,"quantity":r.quantity,"deadline":r.due})),
             "clocks":self.clocks.save(), "initialization_fault":self.options.initialization_fault,
             "cmd8_responses":self.cmd8_responses,
@@ -2241,6 +2364,7 @@ mod tests {
                 write_busy_ticks: 0,
                 retained_registers: vec![],
                 write_protect_pin: false,
+                data_faults: vec![],
             },
             Wiring {
                 card: Card::new(sd_card::Options {
@@ -2814,6 +2938,8 @@ mod tests {
             sector,
             after_sectors: 0,
             occurrences,
+            kind: DataFaultKind::CrcError,
+            after_transfers: 0,
         }
     }
     #[test]
@@ -2844,6 +2970,7 @@ mod tests {
         assert_eq!(
             m.fault_history(),
             [DataFaultEvent {
+                kind: DataFaultKind::CrcError,
                 command: 18,
                 sector: 8,
                 transferred: 512
@@ -2889,6 +3016,8 @@ mod tests {
             sector: None,
             after_sectors: 1,
             occurrences: 1,
+            kind: DataFaultKind::CrcError,
+            after_transfers: 0,
         })
         .unwrap();
         m.inject_data_fault(fault(DataDirection::Write, None, 1))

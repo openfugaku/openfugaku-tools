@@ -116,6 +116,7 @@ impl Controller {
             write_busy_ticks: 0,
             retained_registers: vec![],
             write_protect_pin: true,
+            data_faults: vec![],
         };
         let host = if let Some(irq) = irq {
             SdHost::new(

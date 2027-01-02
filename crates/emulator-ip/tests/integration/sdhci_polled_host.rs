@@ -3,7 +3,7 @@
 //! card read sends CMD6 through the data port and resets single lines.
 use fujimod_emulator_devices::Device;
 use fujimod_emulator_devices::parts::card_contacts::Contacts;
-use fujimod_emulator_devices::parts::sd_card::faults::{DataDirection, DataFault};
+use fujimod_emulator_devices::parts::sd_card::faults::{DataDirection, DataFault, DataFaultKind};
 use fujimod_emulator_devices::parts::sd_card::{Card, Options as CardOptions};
 use fujimod_emulator_devices::test_host::ram::Ram;
 use fujimod_emulator_ip::sdhci::host::{InitializationFault, Options, Protocol, SdHost};
@@ -41,6 +41,7 @@ fn polled_host(high_speed: bool) -> (SdHost, Ram) {
             write_busy_ticks: 0,
             retained_registers: vec![],
             write_protect_pin: false,
+            data_faults: vec![],
         },
         card,
         Contacts::new(true, false),
@@ -179,6 +180,8 @@ fn line_resets_end_a_failed_transfer_and_keep_the_host_configured() {
         sector: Some(4),
         after_sectors: 0,
         occurrences: 1,
+        kind: DataFaultKind::CrcError,
+        after_transfers: 0,
     })
     .unwrap();
     write(&mut host, &mut ram, 0, 4, 0x1000);
