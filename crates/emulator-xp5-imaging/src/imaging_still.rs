@@ -1419,18 +1419,27 @@ fn rifp_lines(
         // The colour path words of this run (RIFP sub-block pages); a path the firmware left
         // at the declared law keeps the declared development.
         let path = super::colour::ColourPath::from_words(word);
+        let card_tone_wb = card_raw
+            .then(|| super::colour::tone_wb_gains(word))
+            .flatten();
         let path = if card_raw {
             // A RAW the still channel did not record (the in-camera RAW conversion of a card
             // RAF) runs the whole XP5 colour model on every body: each stage below reads the
             // registers this run programs and is inert when its enable is clear or its words
             // are the identity. The 3D table is the first-set selector's answer (the table its
-            // pointer names, or none); the lens-shading field is the radial table the run
-            // programs, else the body's calibrated quadratic field (`picture_calibration`),
-            // else none.
+            // pointer names, or none); when the tone page's absolute Q12 white-balance gains
+            // (`0xffd06088` / `0xffd0608c`) are programmed they carry the absolute level scale
+            // directly (exposure 1.0), else the body's catalog `picture_calibration` level gain
+            // applies; the lens-shading field is the radial table the run programs, else the
+            // body's calibrated quadratic field, else none.
             let lut = super::colour::first_set_lut(word, |address, size| {
                 cx.ram_bytes(address, size).ok()
             });
-            let exposure = calibration.exposure();
+            let exposure = if card_tone_wb.is_some() {
+                1.0
+            } else {
+                calibration.exposure()
+            };
             let shading = super::colour::Shading::radial(raw.width(), raw.lines(), word, exposure)
                 .or_else(|| {
                     calibration.shading.map(|c| {
@@ -1476,8 +1485,10 @@ fn rifp_lines(
         // the unclamped linear level of every sample by the field and the exposure before the
         // clip (`colour`'s module notes), so it uses the unclamped f64 table at exposure 1.0;
         // a path without shading uses the rounded table at the run's own exposure.
-        let (levels, linear) = if path.is_declared() {
+        let (levels, linear) = if path.is_declared() && card_tone_wb.is_none() {
             (None, None)
+        } else if let Some(gains) = card_tone_wb {
+            (None, Some(super::colour::linear_levels_tone_wb(gains)))
         } else if path.shading.is_some() {
             (
                 None,
@@ -4429,6 +4440,107 @@ mod tests {
         let neutral_plain = card_raw_line(&template, &words, None, NEUTRAL, line_bytes);
         assert_eq!(neutral_plain, neutral_off);
         assert_ne!(neutral_on, neutral_off);
+    }
+
+    /// A card-RAW develop reads the tone page's absolute Q12 white-balance gains (`0xffd06088` /
+    /// `0xffd0608c`, `[R, G, B]`): absent or neutral `0x3fff` words keep the fallback path,
+    /// traced X-T50 `DSCF0801.RAF` words `[10262, 4530, 8296]` scale the RAW directly
+    /// independent of `CardRawCalibration.level_gain`, and a sensor-recorded still RAW ignores
+    /// `0x4088` / `0x408c`.
+    #[test]
+    fn card_raw_develop_applies_tone_wb_gains() {
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        let mut template = vec![0u8; 0x10000];
+        for y in 0..lines {
+            for x in 0..width {
+                let value = 2000u16;
+                let i = y * pitch + 2 * x;
+                template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
+        let line_bytes = 4 * width / 2;
+
+        let fallback = card_raw_line(&template, &words, None, TEST_CALIBRATION, line_bytes);
+        // Neutral 0x3fff fill keeps the fallback bit for bit.
+        let mut neutral_fill = words.clone();
+        neutral_fill.insert(0x4088, 0x3fff_3fff);
+        neutral_fill.insert(0x408c, 0x0000_3fff);
+        assert_eq!(
+            card_raw_line(&template, &neutral_fill, None, TEST_CALIBRATION, line_bytes),
+            fallback
+        );
+
+        // Traced X-T50 DSCF0801.RAF words [R=10262, G=4530, B=8296]: absolute Q12 gains
+        // bypass CardRawCalibration.level_gain and shift chroma relative to unity [4530; 3].
+        let mut unity_wb = words.clone();
+        unity_wb.insert(0x4088, 0x11b2_11b2);
+        unity_wb.insert(0x408c, 0x0000_11b2);
+        let out_unity = card_raw_line(&template, &unity_wb, None, NEUTRAL, line_bytes);
+
+        let mut traced = words.clone();
+        traced.insert(0x4088, 0x11b2_2816);
+        traced.insert(0x408c, 0x0000_2068);
+        let cal_a = crate::imaging::colour::CardRawCalibration {
+            level_gain: 0.59,
+            shading: None,
+        };
+        let out_a = card_raw_line(&template, &traced, None, cal_a, line_bytes);
+        let out_b = card_raw_line(&template, &traced, None, NEUTRAL, line_bytes);
+        assert_eq!(out_a, out_b, "absolute Q12 tone WB ignores level_gain");
+        assert!(
+            out_a[2] > out_unity[2] && out_a[3] > out_unity[3],
+            "higher B/G and R/G should raise Cb/Cr: unity {:?} vs traced {:?}",
+            &out_unity[..4],
+            &out_a[..4]
+        );
+
+        // A sensor-recorded still RAW ignores 0x4088 / 0x408c.
+        let still_raw = StillRaw {
+            address: RAM,
+            pitch: pitch as u64,
+            width: width as u32,
+            lines: lines as u32,
+            phase: (0, 0),
+            cfa: xtrans::Cfa::XTrans,
+            exposure: 1.0,
+            packed12: false,
+        };
+        let run_still = |w: &std::collections::BTreeMap<u64, u32>| {
+            let mut host = RecordingHost {
+                ram_base: RAM,
+                ram: template.clone(),
+                ..Default::default()
+            };
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            rifp_run_with_lut(
+                &mut cx,
+                |o| w.get(&o).copied().unwrap_or(0),
+                Some(still_raw),
+                xtrans::Cfa::XTrans,
+                None,
+                NEUTRAL,
+            )
+            .unwrap();
+            host.ram[0x1000..0x1000 + line_bytes].to_vec()
+        };
+        assert_eq!(
+            run_still(&traced),
+            run_still(&words),
+            "sensor-recorded still RAW must ignore card-RAW tone WB words"
+        );
     }
 
     /// The traced film-1/4 selective-colour block (`0xffd08100..0xffd081a4`, 42 words, offsets
