@@ -4915,6 +4915,61 @@
       }
     },
     {
+      "firmware_id": "xh2s-731",
+      "product": "X-H2S",
+      "version": "7.31",
+      "internal_version": "3.66",
+      "tables": {
+        "bulk": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "bulk",
+              "reason": "ValueError: The checked release identity table has no unique entry for this firmware"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "facts": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
+            }
+          ]
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "restart",
+              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
+            }
+          ]
+        },
+        "settings": {
+          "status": "available",
+          "errors": []
+        },
+        "ui_scene_names": {
+          "status": "available",
+          "errors": []
+        },
+        "ui_setting_names": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
       "firmware_id": "xhalf-200",
       "product": "X half",
       "version": "2.00",
