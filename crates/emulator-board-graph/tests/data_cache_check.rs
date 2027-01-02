@@ -368,15 +368,18 @@ fn maintenance_ns_per_line() -> f64 {
 /// - 9,888 x 1,808 bytes: 12 shots took 37.1 to 46.9 ms, median 41.6. These
 ///   did not set it.
 ///
-/// Before maintenance had a cost, the larger one took 14 ms here.
+/// The camera's times hold the interrupts and other tasks of a camera that is
+/// taking a picture; the loop here runs alone. It may not take longer than
+/// the camera's median, and not less than nine tenths of it. Before
+/// maintenance had a cost it took a fifth.
 #[test]
 fn cleaning_a_still_by_address_takes_the_cameras_time() {
     let ns = maintenance_ns_per_line();
-    for (rows, shortest, longest) in [(3264.0, 70.1, 76.8), (1808.0, 37.1, 46.9)] {
+    for (rows, median) in [(3264.0, 73.2), (1808.0, 41.6)] {
         let ms = 9888.0 * rows / 32.0 * ns / 1e6;
         assert!(
-            (shortest..=longest).contains(&ms),
-            "{rows} rows take {ms:.1} ms, the camera {shortest} to {longest}"
+            (0.9 * median..=median).contains(&ms),
+            "{rows} rows take {ms:.1} ms, the camera {median}"
         );
     }
 }
