@@ -18,7 +18,7 @@
         {
           "id": "research",
           "title": "Update file registered, unpacked and its corpus exported",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "analysis",
@@ -96,9 +96,9 @@
           "id": "research",
           "label": "Update file registered, unpacked and its corpus exported",
           "stage": "research",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
