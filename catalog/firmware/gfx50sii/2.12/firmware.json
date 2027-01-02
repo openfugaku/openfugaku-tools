@@ -1,0 +1,11 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "gfx50sii-212",
+  "body_id": "gfx50sii",
+  "version": "2.12",
+  "update": {
+    "size": 50197040,
+    "sha256": "550b683473d6d6d54b18bd7c8c94aaa022bc6dda99c451ad790e1c211a104c29"
+  }
+}

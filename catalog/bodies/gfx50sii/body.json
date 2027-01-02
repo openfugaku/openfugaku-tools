@@ -1,0 +1,219 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "gfx50sii",
+  "soc_id": "xp4",
+  "hardware": {
+    "board": {
+      "dram_basis": "Installed DRAM capacity is unknown; this record makes no body-level capacity claim."
+    }
+  },
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "label": "1",
+      "basis": "GFX50S II specifications: two SD card slots (UHS-II)."
+    },
+    {
+      "id": "sd_card_2",
+      "label": "2",
+      "basis": "GFX50S II specifications: two SD card slots (UHS-II)."
+    }
+  ],
+  "connections": [
+    {
+      "id": "controls-gpio-9-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 5,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-9-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 6,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-6-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-6-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 2,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-7-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 9,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 4,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    },
+    {
+      "id": "sd-card-2-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 8,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx50sii-212"
+        ]
+      }
+    }
+  ]
+}

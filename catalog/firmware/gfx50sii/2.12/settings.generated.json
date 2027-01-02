@@ -1,0 +1,109 @@
+{
+  "$schema": "https://fujimod.com/schemas/settings.generated.schema.json",
+  "schema": 1,
+  "id": "gfx50sii-212-settings",
+  "firmware_id": "gfx50sii-212",
+  "source": {
+    "flash_offset": 2490368,
+    "address": 16912384,
+    "size": 8371228,
+    "sha256": "5dfa1a805670e3e608ab13ce02f5fd85d6f2eee583f6029807d96e01b5a4d336"
+  },
+  "defaults": {
+    "address": 24393276,
+    "size": 576,
+    "sha256": "5ec0d0dbfd874e4a6b86cb06ee00d7908600d1b68ba571112a5950e7d3357d55"
+  },
+  "fields": [],
+  "profile": {
+    "header": {
+      "address": 24395084,
+      "size": 8,
+      "sha256": "baa4e819665811543af626bb2a8b79992e3073b34ce29576b912883baa52d555"
+    },
+    "loader_offset": 328,
+    "power_register": 31,
+    "records": {
+      "main": {
+        "block": 988,
+        "bytes": 8192,
+        "defaults_offset": 260,
+        "parity_offset": 7932,
+        "defaults": {
+          "address": 25275976,
+          "size": 7636,
+          "sha256": "e7ab9625f0a731e85d73d187f083b4dd6de7b004bfde27ee629bf682195afa1a"
+        },
+        "fields": [
+          {
+            "offset": 7928,
+            "bytes": [
+              2,
+              18
+            ],
+            "basis": "Stock main journal writer stamps the update version."
+          },
+          {
+            "offset": 636,
+            "bytes": [
+              7
+            ],
+            "basis": "Stock UI migration commits backup version 7; this virtual profile is current."
+          },
+          {
+            "offset": 3928,
+            "bytes": [
+              1
+            ],
+            "basis": "Stock startup checks setup setting 8; this virtual profile has finished setup."
+          }
+        ]
+      },
+      "custom": {
+        "block": 992,
+        "bytes": 8192,
+        "defaults_offset": 260,
+        "parity_offset": 7932,
+        "defaults": {
+          "address": 24395092,
+          "size": 6144,
+          "sha256": "2f5e5f4b6395cae26ed5b2a3788933732dc1643ca03dd639b376025049fdfa6d"
+        },
+        "fields": []
+      }
+    }
+  },
+  "settings": {
+    "debug": {
+      "store": "ram",
+      "offset": 247,
+      "values": {
+        "off": [
+          0
+        ],
+        "on": [
+          1
+        ]
+      }
+    },
+    "setup": {
+      "store": "header",
+      "offset": 4,
+      "values": {
+        "done": [
+          30
+        ]
+      }
+    },
+    "language": {
+      "store": "main",
+      "offset": 743,
+      "values": {
+        "en": [
+          1
+        ]
+      }
+    }
+  },
+  "sections": []
+}
