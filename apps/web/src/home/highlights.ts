@@ -27,7 +27,7 @@ export const highlights: {
       text: 'Turn on USB WEBCAM and plug in the cable to use the camera as a webcam, with no extra software on the computer.',
     },
     {
-      models: ['X70', 'X-E2', 'X-E2S', 'X-T4'],
+      models: ['X-E2S'],
       title: 'Handheld focus stacking',
       text: 'FOCUS STACKING lines up shots that moved or turned between frames.',
     },
