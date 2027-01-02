@@ -34,4 +34,12 @@ describe('searchManual', () => {
     expect(hit.trail).toEqual(['SHOOTING MENU']);
     expect(hit.terms).toContain('halation');
   });
+
+  it('puts settings the chosen camera lacks last and says so', () => {
+    const hits = searchManual('software nd', 20, 'X-T20');
+    expect(hits.some((hit) => hit.id.startsWith('software-nd') && !hit.applies)).toBe(true);
+    const mixed = searchManual('film', 20, 'X-T20').map((hit) => hit.applies);
+    expect(mixed).toEqual([...mixed].sort((a, b) => Number(b) - Number(a)));
+    expect(searchManual('software nd').every((hit) => hit.applies)).toBe(true);
+  });
 });

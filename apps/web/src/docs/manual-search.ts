@@ -1,6 +1,6 @@
 import MiniSearch, { type SearchResult } from 'minisearch';
 import manual from './manual.generated.json' with { type: 'json' };
-import type { ManualPage } from './manual-data.ts';
+import { coversCamera, manualPageFor, type ManualPage } from './manual-data.ts';
 import { manualPagePath } from './manual-routes.ts';
 
 /** A manual page, or one setting or heading on it. */
@@ -14,6 +14,7 @@ type Entry = {
   path: string;
   choices: string;
   text: string;
+  applies: (camera?: string) => boolean;
 };
 
 export type ManualHit = {
@@ -25,6 +26,8 @@ export type ManualHit = {
   snippet: string;
   /** Matched words as they are indexed, for highlighting. */
   terms: readonly string[];
+  /** False when the chosen camera doesn't have it. */
+  applies: boolean;
 };
 
 const fields = ['title', 'path', 'choices', 'text'] as const;
@@ -62,6 +65,7 @@ function entries(): Entry[] {
       path: '',
       choices: '',
       text: plain(`${page.summary} ${page.introduction}`),
+      applies: (camera) => !!manualPageFor(page, camera),
     });
     for (const section of page.sections) {
       const paths = section.paths ?? [];
@@ -79,6 +83,7 @@ function entries(): Entry[] {
             section.markdown ?? '',
           ].join(' '),
         ),
+        applies: (camera) => coversCamera(section.cameras, camera),
       });
     }
   }
@@ -116,16 +121,17 @@ function snippet(text: string, terms: readonly string[]) {
   return (found ?? sentences[0] ?? '').trim();
 }
 
-/** The best matches for a query, an exact title first. */
-export function searchManual(query: string, limit = 20): ManualHit[] {
+/** The best matches for a query, an exact title first. Matches the camera doesn't have come last. */
+export function searchManual(query: string, limit = 20, camera?: string): ManualHit[] {
   const wanted = normalizeTerm(query.trim());
   if (!wanted) return [];
   const { search, byId } = built();
   const exact = (result: SearchResult) =>
     normalizeTerm(byId.get(String(result.id))!.title) === wanted ? 1 : 0;
+  const applies = (result: SearchResult) => (byId.get(String(result.id))!.applies(camera) ? 1 : 0);
   return search
     .search(query)
-    .sort((a, b) => exact(b) - exact(a) || b.score - a.score)
+    .sort((a, b) => applies(b) - applies(a) || exact(b) - exact(a) || b.score - a.score)
     .slice(0, limit)
     .map((result) => {
       const entry = byId.get(String(result.id))!;
@@ -136,6 +142,7 @@ export function searchManual(query: string, limit = 20): ManualHit[] {
         trail: entry.trail,
         snippet: snippet(entry.text, result.terms),
         terms: result.terms,
+        applies: entry.applies(camera),
       };
     });
 }

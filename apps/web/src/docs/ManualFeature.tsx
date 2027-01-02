@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
 import { Dynamic, type JSX } from '@solidjs/web';
 import type { Credits } from '../home/catalog';
 import { Rich } from '../home/catalog-parts';
@@ -6,6 +6,7 @@ import { featureMedia, type Media, type Photo } from '../home/feature-media';
 import { Markdown } from './Markdown';
 import { PhotoComparison } from './PhotoComparison';
 import type { ManualPage, ManualSection } from './manual-data';
+import { chooseManualCamera } from './manual-camera';
 import { manualRoot } from './manual-routes';
 
 const mediaForCard = featureMedia();
@@ -245,16 +246,43 @@ function CopyLinkHeading(props: {
   );
 }
 
+/** Camera names that set the manual to that camera. The section they belong to stays in place. */
+function CameraNames(props: { cameras: readonly string[]; anchor?: string }) {
+  const choose = (camera: string) => {
+    const top = () =>
+      props.anchor ? document.getElementById(props.anchor)?.getBoundingClientRect().top : undefined;
+    const before = top();
+    chooseManualCamera(camera);
+    requestAnimationFrame(() => {
+      const after = top();
+      if (before !== undefined && after !== undefined) scrollBy(0, after - before);
+    });
+  };
+  return (
+    <For each={props.cameras}>
+      {(camera, index) => (
+        <>
+          {index() ? ' · ' : ''}
+          <button type="button" title={`Show the ${camera} manual`} onClick={() => choose(camera)}>
+            {camera}
+          </button>
+        </>
+      )}
+    </For>
+  );
+}
+
 function ManualEntry(props: {
   row: ManualRow;
   path: string;
   base: MenuPath;
-  cameras: readonly string[];
+  /** The page's cameras, or undefined when it is read for one. */
+  cameras?: readonly string[];
   depth: number;
 }) {
   const section = () => props.row.section;
   const camerasDiffer = () =>
-    section().cameras.length && section().cameras.length !== props.cameras.length;
+    props.cameras && section().cameras.length && section().cameras.length !== props.cameras.length;
   return (
     <section class={['manual-entry', { 'manual-subentry': props.depth > 0 }]} id={section().anchor}>
       <CopyLinkHeading
@@ -271,7 +299,9 @@ function ManualEntry(props: {
       <SectionPhotos section={section()} />
       <ManualRowContent section={section()} />
       <Show when={camerasDiffer()}>
-        <p class="manual-cameras">{section().cameras.join(' · ')} only</p>
+        <p class="manual-cameras">
+          <CameraNames cameras={section().cameras} anchor={section().anchor} /> only
+        </p>
       </Show>
       <For each={props.row.children}>
         {(child) => (
@@ -288,7 +318,56 @@ function ManualEntry(props: {
   );
 }
 
-export function ManualFeature(props: { page: ManualPage; path: string; chapter?: string }) {
+/** Says that other cameras have more on this page. A link to one of those sections opens them. */
+function OtherCameras(props: { sections: readonly ManualSection[]; path: string }) {
+  const [opened, setOpened] = createSignal(false);
+  const [linked, setLinked] = createSignal('');
+  onSettled(() => {
+    setLinked(decodeURIComponent(location.hash.slice(1)));
+  });
+  const target = () => props.sections.find((section) => section.anchor === linked())?.anchor;
+  const open = () => opened() || !!target();
+  createEffect(target, (anchor) => {
+    if (anchor) requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView());
+  });
+  return (
+    <div class="manual-others">
+      <p>
+        {props.sections.length} more {props.sections.length === 1 ? 'setting' : 'settings'} on other
+        cameras
+        <Show when={!open()}>
+          {' · '}
+          <button type="button" onClick={() => setOpened(true)}>
+            Show
+          </button>
+        </Show>
+      </p>
+      <Show when={open()}>
+        <For each={props.sections}>
+          {(section) => (
+            <ManualEntry
+              row={{ section, children: [] }}
+              path={props.path}
+              base={[]}
+              cameras={[]}
+              depth={0}
+            />
+          )}
+        </For>
+      </Show>
+    </div>
+  );
+}
+
+export function ManualFeature(props: {
+  page: ManualPage;
+  path: string;
+  chapter?: string;
+  /** Read for one camera: every section applies, so none needs a camera list. */
+  camera?: string;
+  /** The page's sections that camera doesn't have. */
+  others?: readonly ManualSection[];
+}) {
   const layout = createMemo(() => manualLayout(props.page));
   return (
     <article class="manual-feature" id={layout().own[0]?.anchor}>
@@ -325,8 +404,10 @@ export function ManualFeature(props: { page: ManualPage; path: string; chapter?:
           )}
         </For>
       </div>
-      <Show when={layout().cameras.length}>
-        <p class="manual-cameras">{layout().cameras.join(' · ')}</p>
+      <Show when={!props.camera && layout().cameras.length}>
+        <p class="manual-cameras">
+          <CameraNames cameras={layout().cameras} />
+        </p>
       </Show>
       <Show when={layout().top.length}>
         <nav class="manual-entry-links" aria-label="On this page">
@@ -341,11 +422,14 @@ export function ManualFeature(props: { page: ManualPage; path: string; chapter?:
             row={row}
             path={props.path}
             base={layout().base}
-            cameras={layout().cameras}
+            cameras={props.camera ? undefined : layout().cameras}
             depth={0}
           />
         )}
       </For>
+      <Show when={props.others?.length ? props.others : undefined}>
+        {(sections) => <OtherCameras sections={sections()} path={props.path} />}
+      </Show>
     </article>
   );
 }

@@ -1,5 +1,6 @@
 import { For, Show } from 'solid-js';
-import { manualMenuRows } from './manual-data';
+import { coversCamera, manualMenuRows } from './manual-data';
+import { manualCamera } from './manual-camera';
 import { ManualFeatureLink } from '../ui/ManualFeatureLink';
 import { manualRoot } from './manual-routes';
 
@@ -24,10 +25,17 @@ for (const row of manualMenuRows) {
   else siblings.set(row.title, { title: row.title, row, children: new Map() });
 }
 
+function shown(node: MenuNode): boolean {
+  return (
+    (!!node.row && coversCamera(node.row.cameras, manualCamera())) ||
+    [...node.children.values()].some(shown)
+  );
+}
+
 function MenuBranches(props: { nodes: Map<string, MenuNode> }) {
   return (
     <ul>
-      <For each={[...props.nodes.values()]}>
+      <For each={[...props.nodes.values()].filter(shown)}>
         {(node) => (
           <li>
             <Show when={node.row} fallback={<span class="manual-menu-group">{node.title}</span>}>

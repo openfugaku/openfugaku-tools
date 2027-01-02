@@ -141,7 +141,7 @@
 }
 
 .manual-subentry > :is(h3, h4, h5, h6) {
-  margin: 10px 0 2px;
+  margin: 10px 0 8px;
   font-size: 14px;
   letter-spacing: 0.04em;
 }
@@ -319,4 +319,63 @@
 .manual-original dt,
 .manual-original dd {
   color: var(--dim);
+}
+
+/* One camera's manual: every page, menu row and search result follows this choice. */
+.manual-camera {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.manual-camera img {
+  width: 44px;
+  height: auto;
+}
+.manual-camera select {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--docs-line);
+  border-radius: 8px;
+  background: #1c1c1e;
+  color: #f2f2f7;
+  font: inherit;
+}
+@media (width <= 900px) {
+  .manual-camera select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
+.manual-others {
+  margin-top: 24px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.manual-others button {
+  min-height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: #64b4ff;
+  font: inherit;
+  cursor: pointer;
+}
+.manual-cameras button {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgb(235 235 245 / 30%);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.manual-cameras button:hover {
+  color: #64d2ff;
 }
