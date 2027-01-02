@@ -18,6 +18,7 @@ fn exposed(frame: Arc<Frame>, seconds: f64) -> ExposedFrame {
             reference_white: [256; 3],
             saturation_lux_seconds: 1.,
             color_sample_weights: [2, 5, 2],
+            response_matrix: None,
         },
     )
     .unwrap()
@@ -162,6 +163,7 @@ fn prepared_readouts_match_scalar_sampling() {
                     reference_white: [256; 3],
                     saturation_lux_seconds: 1.,
                     color_sample_weights: [2, 5, 2],
+                    response_matrix: None,
                 },
                 Arc::new(Mutex::new(SensorFrames::new(
                     Frame::new(width, height, pixels).unwrap(),

@@ -241,6 +241,14 @@ impl<T: Device> fujimod_emulator_devices::capability::UsbPort for Connected<T> {
             .ok_or("not a USB port")?
             .packet_bytes()
     }
+    fn cable_changed(&mut self, cx: &mut Cx<'_>, connected: bool) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port_mut()
+            .ok_or("not a USB port")?
+            .cable_changed(cx, connected)
+    }
 }
 /// The shared model's lens aperture ring, through its lock.
 impl<T: Device> fujimod_emulator_devices::capability::LensApertureRing for Connected<T> {

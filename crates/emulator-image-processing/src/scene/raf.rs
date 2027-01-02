@@ -1161,6 +1161,7 @@ mod frame_tests {
             reference_white: [256; 3],
             saturation_lux_seconds: 1.,
             color_sample_weights: [2, 5, 2],
+            response_matrix: None,
         }
     }
     #[test]

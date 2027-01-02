@@ -251,7 +251,7 @@ mod tests {
     fn source() -> Arc<Scene> {
         let bytes: Vec<u8> = (0..8 * 5 * 3).map(|i| (i * 79) as u8).collect();
         let frame = Frame::new(8, 5, FramePixels::Rgb24(bytes.into())).unwrap();
-        Arc::new(Scene::new(Arc::new(frame)).unwrap())
+        Arc::new(Scene::new(Arc::new(frame), None).unwrap())
     }
     #[test]
     fn cached_integer_means_preserve_every_fractional_box_pass_and_window() {

@@ -24,6 +24,6 @@ pub struct NormalizedSpec {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Spec {
-    Physical(PhysicalSpec),
+    Physical(Box<PhysicalSpec>),
     Normalized(NormalizedSpec),
 }

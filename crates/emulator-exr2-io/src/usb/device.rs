@@ -231,4 +231,18 @@ impl fujimod_emulator_devices::capability::UsbPort for UsbController {
     fn packet_bytes(&self) -> std::result::Result<usize, String> {
         Ok(self.endpoint()?.packet_bytes())
     }
+    fn cable_changed(
+        &mut self,
+        cx: &mut fujimod_emulator_devices::Cx<'_>,
+        connected: bool,
+    ) -> std::result::Result<(), String> {
+        if self.cable.high() == connected {
+            return Ok(());
+        }
+        self.cable.drive(connected);
+        if !connected && let Some(endpoint) = &mut self.endpoint {
+            endpoint.cable_disconnected(cx)?;
+        }
+        Ok(())
+    }
 }

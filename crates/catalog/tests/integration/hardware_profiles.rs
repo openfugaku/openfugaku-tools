@@ -140,6 +140,41 @@ fn exr2_wifi_boards_own_the_wireless_sdio_host() {
 }
 
 #[test]
+fn image_input_pattern_matches_processing_cfa() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/bodies");
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path().join("body.json");
+        if !path.is_file() {
+            continue;
+        }
+        let body: Body = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let Some(board) = body
+            .hardware
+            .as_ref()
+            .and_then(|hardware| hardware.board.as_ref())
+        else {
+            continue;
+        };
+        let processing_cfa = board
+            .imaging
+            .as_ref()
+            .and_then(|imaging| imaging.capture_color.as_ref())
+            .map(|color| &color.processing_cfa);
+        for (name, input) in &board.native_device_inputs {
+            let fujimod_catalog_run_inputs::RunNativeDeviceInputs::ImageInput(input) = input else {
+                continue;
+            };
+            assert_eq!(
+                input.cfa.as_ref(),
+                processing_cfa,
+                "{}: {name} image input pattern must equal processing_cfa",
+                body.id
+            );
+        }
+    }
+}
+
+#[test]
 fn a_construction_node_input_is_checked_with_its_body() {
     let mut body = body("xe2");
     body.validate("xe2").unwrap();

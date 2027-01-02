@@ -117,6 +117,8 @@ pub struct ExposedFrame {
     pub exposure: Exposure,
     pub aperture_squared: f64,
     pub color_sample_weights: [u8; 3],
+    /// Linear sRGB to white-balanced sensor RGB response, when declared.
+    response_matrix: Option<[f64; 9]>,
     response: [[u16; 256]; 3],
     /// Pre-quantized sRGB input in ADC units. Charge-noise sampling consumes
     /// the unrounded signal, so this replaces per-pixel color conversion while
@@ -131,6 +133,9 @@ pub struct ExposedFrame {
     closed: bool,
 }
 impl ExposedFrame {
+    pub(super) fn response_matrix(&self) -> Option<[f64; 9]> {
+        self.response_matrix
+    }
     pub(super) fn noise_response(&self) -> NoiseResponse {
         self.frame
             .noise
@@ -142,6 +147,7 @@ impl ExposedFrame {
         Arc::ptr_eq(&self.frame, &other.frame)
             && self.view == other.view
             && self.response == other.response
+            && self.response_matrix == other.response_matrix
             && self.noise_response() == other.noise_response()
             && (self.frame.noise.is_none() || self.response_scale == other.response_scale)
             && self.focus_shift_mm == other.focus_shift_mm
@@ -222,6 +228,7 @@ impl ExposedFrame {
             exposure,
             aperture_squared,
             calibration.color_sample_weights,
+            calibration.response_matrix,
             response_scale,
         )
     }
@@ -246,6 +253,7 @@ impl ExposedFrame {
             },
             1.,
             calibration.color_sample_weights,
+            None,
             response,
         )
     }
@@ -255,6 +263,7 @@ impl ExposedFrame {
         exposure: Exposure,
         aperture_squared: f64,
         color_sample_weights: [u8; 3],
+        response_matrix: Option<[f64; 9]>,
         response_scale: [f64; 3],
     ) -> Result<Self, String> {
         if response_scale.iter().any(|v| !v.is_finite() || *v < 0.) {
@@ -268,6 +277,7 @@ impl ExposedFrame {
             exposure,
             aperture_squared,
             color_sample_weights,
+            response_matrix,
             response,
             signal,
             response_scale,
@@ -310,6 +320,7 @@ impl ExposedFrame {
                 self.exposure,
                 self.aperture_squared,
                 self.color_sample_weights,
+                self.response_matrix,
                 response,
                 self.response_scale,
                 self.focus_shift_mm,
@@ -333,6 +344,7 @@ impl ExposedFrame {
             exposure,
             aperture_squared,
             color_sample_weights,
+            response_matrix,
             response,
             response_scale,
             focus_shift_mm,
@@ -343,6 +355,7 @@ impl ExposedFrame {
             Exposure,
             f64,
             [u8; 3],
+            Option<[f64; 9]>,
             Vec<u16>,
             [f64; 3],
             Option<f64>,
@@ -357,6 +370,7 @@ impl ExposedFrame {
             || !aperture_squared.is_finite()
             || aperture_squared <= 0.
             || color_sample_weights.contains(&0)
+            || response_matrix.is_some_and(|matrix| matrix.iter().any(|v| !v.is_finite()))
             || response.len() != 768
             || response.iter().any(|v| *v > 16383)
             || response_scale.iter().any(|v| !v.is_finite() || *v < 0.)
@@ -390,6 +404,7 @@ impl ExposedFrame {
             exposure,
             aperture_squared,
             color_sample_weights,
+            response_matrix,
             response: std::array::from_fn(|c| std::array::from_fn(|i| response[c * 256 + i])),
             signal: signal_table(response_scale),
             response_scale,
@@ -447,20 +462,26 @@ impl ExposedFrame {
         }
         match &f.pixels {
             FramePixels::Rgb24(p) => {
+                let at = (sy * f.width + sx) * 3;
+                if let Some(matrix) = self.response_matrix {
+                    let light: [f64; 3] = std::array::from_fn(|k| SRGB_LINEAR[p[at + k] as usize]);
+                    let signal: [f64; 3] = std::array::from_fn(|c| {
+                        let row = &matrix[c * 3..c * 3 + 3];
+                        (light[0] * row[0] + light[1] * row[1] + light[2] * row[2])
+                            * self.response_scale[c]
+                    });
+                    return if let Some(noise) = self.noise_response() {
+                        std::array::from_fn(|c| adc(signal[c], Some(noise), sx, sy, c))
+                    } else {
+                        signal.map(|v| libm::rint(v).clamp(0., 16383.) as u16)
+                    };
+                }
                 if let Some(noise) = self.noise_response() {
                     std::array::from_fn(|c| {
-                        adc(
-                            self.signal[c][p[(sy * f.width + sx) * 3 + c] as usize],
-                            Some(noise),
-                            sx,
-                            sy,
-                            c,
-                        )
+                        adc(self.signal[c][p[at + c] as usize], Some(noise), sx, sy, c)
                     })
                 } else {
-                    std::array::from_fn(|c| {
-                        self.response[c][p[(sy * f.width + sx) * 3 + c] as usize]
-                    })
+                    std::array::from_fn(|c| self.response[c][p[at + c] as usize])
                 }
             }
             FramePixels::Raw16(p) => [p[sy * f.width + sx]; 3],
@@ -578,6 +599,7 @@ impl ExposedFrame {
         let response: Vec<u16> = self.response.iter().flatten().copied().collect();
         serde_json::json!({"frame":self.frame.fingerprint(),"exposure":self.exposure,
             "aperture_squared":self.aperture_squared,"color_sample_weights":self.color_sample_weights,
+            "response_matrix":self.response_matrix,
             "focus_shift_mm":self.focus_shift_mm,"view":self.view,"response_scale":self.response_scale,
             "shutter_closed":self.closed,"filtered":self.filtered.as_ref().map(|pixels|fujimod_emulator_devices::state::bytes(&pixels.materialize())),
             "sample_dimensions":self.sample_dimensions(),
@@ -640,6 +662,7 @@ mod tests {
                     reference_white: [256; 3],
                     saturation_lux_seconds: 1.,
                     color_sample_weights: [2, 5, 2],
+                    response_matrix: None,
                 },
             )
             .unwrap()
@@ -652,6 +675,52 @@ mod tests {
         assert_eq!(a.response_scale, c.response_scale);
         assert!(!a.same_samples(&c));
         assert!(a.same_samples(&capture(100., 1.)));
+    }
+    #[test]
+    fn response_matrix_mutes_projection_free_rgb_without_changing_grey() {
+        let matrix = [
+            0.700, 0.182, 0.118, 0.090, 0.663, 0.247, 0.001, 0.259, 0.740,
+        ];
+        let frames = Arc::new(Mutex::new(SensorFrames::new(
+            Frame::new(1, 1, FramePixels::Rgb24(vec![40, 150, 50].into())).unwrap(),
+        )));
+        let exposure = Arc::new(Mutex::new(Exposure {
+            seconds: 0.001,
+            analog_gain: 1.,
+        }));
+        let aperture = Arc::new(Mutex::new(4.));
+        let calibration = |matrix| Calibration {
+            full_scale: 16380,
+            reference_white: [256; 3],
+            saturation_lux_seconds: 1.,
+            color_sample_weights: [2, 5, 2],
+            response_matrix: matrix,
+        };
+        let plain = ExposedFrame::capture(&frames, &exposure, &aperture, calibration(None))
+            .unwrap()
+            .unwrap()
+            .sample_source(0, 0);
+        let muted = ExposedFrame::capture(&frames, &exposure, &aperture, calibration(Some(matrix)))
+            .unwrap()
+            .unwrap()
+            .sample_source(0, 0);
+        let spread = |v: [u16; 3]| v.iter().max().unwrap() - v.iter().min().unwrap();
+        assert!(muted[1] < plain[1]);
+        assert!(spread(muted) < spread(plain));
+        frames
+            .lock()
+            .unwrap()
+            .set_frame(Frame::new(1, 1, FramePixels::Rgb24(vec![128, 128, 128].into())).unwrap());
+        let grey = |matrix| {
+            ExposedFrame::capture(&frames, &exposure, &aperture, calibration(matrix))
+                .unwrap()
+                .unwrap()
+                .sample_source(0, 0)
+        };
+        let plain_grey = grey(None);
+        let matrix_grey = grey(Some(matrix));
+        assert_eq!(matrix_grey, plain_grey);
+        assert!(matrix_grey.iter().all(|&v| v == matrix_grey[0]));
     }
     #[test]
     fn time_iris_gain_and_absolute_radiance_share_one_signal_law() {
@@ -668,6 +737,7 @@ mod tests {
             reference_white: [256; 3],
             saturation_lux_seconds: 1.,
             color_sample_weights: [2, 5, 2],
+            response_matrix: None,
         };
         let shot = || ExposedFrame::capture(&frames, &e, &a, c).unwrap().unwrap();
         let first = shot();
@@ -716,6 +786,7 @@ mod mosaic_tests {
             reference_white: [256; 3],
             saturation_lux_seconds: 1.,
             color_sample_weights: [2, 5, 2],
+            response_matrix: None,
         }
     }
     /// A mosaic whose radiance is the raw counts under the recorded exposure,

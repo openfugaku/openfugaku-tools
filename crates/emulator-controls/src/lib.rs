@@ -23,14 +23,15 @@ mod panel;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fujimod_catalog::reference::ResolvedSelection;
-use fujimod_catalog_controls::{AdcInterval, facts::ConfigurationLocation};
+use fujimod_catalog_controls::{AdcInterval, NandConfiguration, facts::ConfigurationLocation};
 use fujimod_catalog_wiring::{Located, LocatedControl, ScannerRecord};
-use fujimod_emulator_devices::parts::switch_panel;
+use fujimod_emulator_devices::parts::{nand::Nand, switch_panel};
 use fujimod_emulator_session::{
     Session,
     contact_driver::{self, Check, ControlChoice, ControlInput, Pose},
 };
 use serde_json::Value;
+use sha2::Digest;
 
 pub use graph::Nodes;
 pub use keys::{Keys, check_key, set_gpio, set_key};
@@ -48,6 +49,36 @@ impl Calibration for Vec<u8> {
         self.get(start..start.checked_add(length)?)
             .map(<[u8]>::to_vec)
     }
+}
+
+/// Read a body's declared NAND configuration image and check its identity.
+fn read_nand_configuration(
+    medium: &Nand,
+    configuration: &NandConfiguration,
+) -> Result<Vec<u8>, String> {
+    let size = usize::try_from(configuration.size)
+        .map_err(|_| "NAND configuration image extent is too large".to_string())?;
+    let mut image = vec![0; size];
+    medium
+        .read(configuration.offset, &mut image)
+        .map_err(|error| format!("NAND configuration image is unavailable: {error}"))?;
+    let digest = format!("{:x}", sha2::Sha256::digest(&image));
+    if digest != configuration.sha256 {
+        return Err("NAND configuration image differs from its declared SHA-256 identity".into());
+    }
+    Ok(image)
+}
+
+/// The configuration image the body's NAND holds for this firmware, when the
+/// body declares one.
+pub fn nand_calibration(
+    session: &Session,
+    configuration: &NandConfiguration,
+) -> Result<Vec<u8>, String> {
+    let medium = session
+        .nand_medium("nand")
+        .map_err(|error| format!("NAND configuration requires the body's NAND: {error}"))?;
+    read_nand_configuration(&medium, configuration)
 }
 
 /// The configuration block a running session's firmware has loaded.
@@ -196,11 +227,13 @@ impl Checks<'_> {
                 }
             }
         }
-        if !tags.is_empty() && (self.calibration.is_none() || self.location.is_none()) {
-            if !self.provisional {
-                return Err("Calibrated input has no checked loaded-calibration location".into());
-            }
+        // A provisional panel is compiled before the firmware loads its
+        // configuration into RAM, so its calibration words exist only in the
+        // declared NAND image and cannot be checked against live RAM yet.
+        if self.provisional {
             tags.clear();
+        } else if !tags.is_empty() && (self.calibration.is_none() || self.location.is_none()) {
+            return Err("Calibrated input has no checked loaded-calibration location".into());
         }
         for tag in tags {
             let raw = self
@@ -279,7 +312,20 @@ pub fn compile_provisional(
     definition: &Value,
     ticks_per_second: u64,
 ) -> Result<Controls, String> {
-    compile_with(located, definition, None, ticks_per_second, true)
+    compile_provisional_with(located, definition, None, ticks_per_second)
+}
+
+/// Compile a loader start's panel with an explicit configuration image, so
+/// calibrated ADC bands resolve before the firmware loads them into RAM. The
+/// scanner checks are kept; calibration tags are not checked against live RAM
+/// until the firmware's own panel replaces this one.
+pub fn compile_provisional_with(
+    located: &Located,
+    definition: &Value,
+    calibration: Option<&dyn Calibration>,
+    ticks_per_second: u64,
+) -> Result<Controls, String> {
+    compile_with(located, definition, calibration, ticks_per_second, true)
 }
 
 fn compile_with(
@@ -642,7 +688,17 @@ fn connect_with(
             ticks_per_second,
         )?
     } else {
-        compile_provisional(&located, &session.definition, ticks_per_second)?
+        let image = located
+            .nand_configuration
+            .as_ref()
+            .map(|configuration| nand_calibration(session, configuration))
+            .transpose()?;
+        compile_provisional_with(
+            &located,
+            &session.definition,
+            image.as_ref().map(|bytes| bytes as &dyn Calibration),
+            ticks_per_second,
+        )?
     };
     if controls.problems.iter().any(|p| {
         p.reason.contains("zero-filled") || p.reason.contains("outside the converter range")
@@ -720,6 +776,7 @@ mod tests {
     #[test]
     fn a_configuration_block_of_filler_is_not_loaded() {
         let located = |interval| Located {
+            nand_configuration: None,
             controls: vec![button(
                 "menu",
                 "MENU",
@@ -751,6 +808,7 @@ mod tests {
     #[test]
     fn buttons_sharing_a_ladder_compose_into_one_circuit() {
         let located = Located {
+            nand_configuration: None,
             controls: vec![
                 button("up", "UP", band(100, 199), 0),
                 button("down", "DOWN", band(300, 399), 1),
@@ -891,6 +949,7 @@ mod tests {
             controls: vec![switch],
             scanner_stable_offset: None,
             calibration: None,
+            nand_configuration: None,
             analog_levels: 1024,
         };
         let definition = json!({
@@ -1048,6 +1107,84 @@ mod tests {
             within(down, 600, 620) && within(up, 500, 550),
             "{down} {up}"
         );
+    }
+
+    #[test]
+    fn provisional_panel_reads_bands_from_the_declared_nand_configuration() {
+        use fujimod_catalog_controls::NandConfiguration;
+        use fujimod_emulator_devices::parts::nand::{Nand, Options};
+        use sha2::Digest;
+        use std::sync::Arc;
+
+        // menu_ok_button row-7 bounds: lower offset 14312 (352), upper 14310 (460).
+        let mut image = vec![0u8; 0x4000];
+        image[14310..14312].copy_from_slice(&460u16.to_le_bytes());
+        image[14312..14314].copy_from_slice(&352u16.to_le_bytes());
+        let digest = format!("{:x}", sha2::Sha256::digest(&image));
+        let declaration = NandConfiguration {
+            offset: 0,
+            size: image.len() as u64,
+            sha256: digest,
+        };
+        let medium = Nand::new(
+            Options {
+                bytes: 0x4000,
+                page_bytes: 512,
+                pages_per_block: 32,
+                spare_bytes: 64,
+            },
+            Arc::from(image.clone()),
+            Vec::new(),
+            BTreeMap::new(),
+        )
+        .unwrap();
+        let read = super::read_nand_configuration(&medium, &declaration).unwrap();
+        assert_eq!(read, image);
+        let wrong = NandConfiguration {
+            sha256: "0".repeat(64),
+            ..declaration.clone()
+        };
+        assert!(super::read_nand_configuration(&medium, &wrong).is_err());
+
+        let located = Located {
+            nand_configuration: Some(declaration),
+            controls: vec![button(
+                "menu_ok_button",
+                "EXE_M",
+                WireKind::Adc {
+                    channel: 8,
+                    intervals: vec![AdcInterval::ConfigurationU16 {
+                        lower: 14312,
+                        upper: 14310,
+                        when: None,
+                        unless: Vec::new(),
+                    }],
+                    expected_result: Some(1),
+                },
+                7,
+            )],
+            scanner_stable_offset: Some(21),
+            calibration: None,
+            analog_levels: 1024,
+        };
+        let definition = json!({
+            "devices": {"nodes": [
+                {"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": [0]}}},
+                {"name": "adc", "model": {"kind": "adc", "options": {"samples": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}}},
+            ]},
+            "execution": {"mappings": [], "ram": [{"base": 0, "size": 0x10000}]},
+        });
+        let controls =
+            super::compile_provisional_with(&located, &definition, Some(&read), 12_000_000)
+                .unwrap();
+        assert!(controls.problems.is_empty(), "{:?}", controls.problems);
+        let menu = controls
+            .confirmation
+            .catalog
+            .iter()
+            .find(|input| input.id == "menu_ok_button")
+            .unwrap();
+        assert!(menu.supported);
     }
 
     #[test]

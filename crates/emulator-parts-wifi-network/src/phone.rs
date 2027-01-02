@@ -132,6 +132,11 @@ pub struct Phone {
     /// The board time the phone next looks at its bridges.
     #[serde(default)]
     bridge_due: u64,
+    /// The options of the host's last DHCP acknowledgement, as (kind, data),
+    /// so a run can check what a real phone would be told (router, DNS,
+    /// captive portal).
+    #[serde(default)]
+    lease_options: Vec<(u8, Vec<u8>)>,
 }
 
 impl Phone {
@@ -151,6 +156,7 @@ impl Phone {
             connections: Vec::new(),
             listeners: Vec::new(),
             bridge_due: 0,
+            lease_options: Vec::new(),
         }
     }
 
@@ -190,6 +196,7 @@ impl Phone {
             "ssid": String::from_utf8_lossy(&self.ssid),
             "dhcp": self.dhcp,
             "dhcp_attempts": self.attempts,
+            "lease_options": self.lease_options,
             "tcp": self.connections.iter().map(Connection::fingerprint).collect::<Vec<_>>(),
             "bridge_failed": self.listeners.iter().any(Listener::failed),
         })
@@ -521,6 +528,10 @@ impl Phone {
                     offered: requested, ..
                 },
             ) if *requested == offered => {
+                self.lease_options = packet
+                    .options()
+                    .map(|option| (option.kind, option.data.to_vec()))
+                    .collect();
                 self.dhcp = Dhcp::Bound {
                     address: offered,
                     server,

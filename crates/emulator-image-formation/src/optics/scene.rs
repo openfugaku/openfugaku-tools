@@ -15,14 +15,17 @@ pub(super) struct Scene {
     /// Identity of the scene pixels, shared with every binned derivative.
     pub frame: Arc<Frame>,
     pub dimensions: [usize; 2],
+    /// Linear sRGB to sensor RGB response, when the body declares one.
+    response: Option<[f64; 9]>,
     prefix: Vec<[u32; 3]>,
     /// Linear mosaic sites, for a full-resolution mosaic scene.
     sites: Option<MappedSites>,
 }
 impl Scene {
     /// Scene irradiance of an RGB or mosaic frame. RAW samples have no scene
-    /// radiance and are never projected.
-    pub fn new(frame: Arc<Frame>) -> Result<Self, String> {
+    /// radiance and are never projected. `response` mixes linear scene light
+    /// into white-balanced sensor RGB before the per-channel response.
+    pub fn new(frame: Arc<Frame>, response: Option<[f64; 9]>) -> Result<Self, String> {
         let dimensions = [frame.width, frame.height];
         let mut sites = None;
         let prefix = match &frame.pixels {
@@ -39,7 +42,17 @@ impl Scene {
                 let [width, _] = dimensions;
                 prefix_sums(dimensions, |x, y| {
                     let at = (y * width + x) * 3;
-                    std::array::from_fn(|c| linear[bytes[at + c] as usize])
+                    let light = std::array::from_fn(|c| linear[bytes[at + c] as usize]);
+                    response.map_or(light, |matrix| {
+                        std::array::from_fn(|c| {
+                            let row = &matrix[c * 3..c * 3 + 3];
+                            (f64::from(light[0]) * row[0]
+                                + f64::from(light[1]) * row[1]
+                                + f64::from(light[2]) * row[2])
+                                .round()
+                                .clamp(0., 65535.) as u16
+                        })
+                    })
                 })
             }
             FramePixels::Mosaic { .. } => {
@@ -61,6 +74,7 @@ impl Scene {
         Ok(Self {
             frame,
             dimensions,
+            response,
             prefix,
             sites,
         })
@@ -148,6 +162,7 @@ impl Scene {
         Self {
             frame: self.frame.clone(),
             dimensions,
+            response: self.response,
             prefix,
             sites: None,
         }
@@ -185,6 +200,7 @@ impl Scene {
         Self {
             frame: self.frame.clone(),
             dimensions,
+            response: self.response,
             prefix,
             sites: None,
         }
@@ -250,15 +266,22 @@ impl SceneCache {
     /// sensor frame is always retained, whatever its size: frames are immutable
     /// and rarely replaced. Mosaic scenes retain cell means and build row
     /// prefixes on demand; RGB scenes retain their small row prefixes.
-    pub(super) fn full_scene(&self, frame: &Arc<Frame>) -> Result<Arc<Scene>, String> {
+    pub(super) fn full_scene(
+        &self,
+        frame: &Arc<Frame>,
+        response: Option<[f64; 9]>,
+    ) -> Result<Arc<Scene>, String> {
         let mut cache = self
             .scene
             .lock()
             .map_err(|_| "optical scene cache poisoned")?;
-        if let Some(old) = cache.as_ref().filter(|old| old.frame.same_pixels(frame)) {
+        if let Some(old) = cache
+            .as_ref()
+            .filter(|old| old.frame.same_pixels(frame) && old.response == response)
+        {
             return Ok(old.clone());
         }
-        let scene = Arc::new(Scene::new(frame.clone())?);
+        let scene = Arc::new(Scene::new(frame.clone(), response)?);
         *cache = Some(scene.clone());
         Ok(scene)
     }
@@ -268,20 +291,24 @@ impl SceneCache {
         &self,
         frame: &Arc<Frame>,
         dimensions: [usize; 2],
+        response: Option<[f64; 9]>,
     ) -> Result<Arc<Scene>, String> {
         let mut cache = self
             .binned
             .lock()
             .map_err(|_| "binned scene cache poisoned")?;
-        cache.retain(|p| p.frame.same_pixels(frame));
-        if let Some(old) = cache.iter().find(|p| p.dimensions == dimensions) {
+        cache.retain(|p| p.frame.same_pixels(frame) && p.response == response);
+        if let Some(old) = cache
+            .iter()
+            .find(|p| p.dimensions == dimensions && p.response == response)
+        {
             return Ok(old.clone());
         }
         // A cached binned scene needs no full-resolution scene: a sensor frame
         // larger than the scene cache is linearized once per size.
         #[cfg(test)]
         self.builds.fetch_add(1, Ordering::Relaxed);
-        let binned = Arc::new(self.full_scene(frame)?.binned(dimensions));
+        let binned = Arc::new(self.full_scene(frame, response)?.binned(dimensions));
         let cost = dimensions[0] * dimensions[1];
         while cache
             .iter()
@@ -364,13 +391,13 @@ impl Row<'_> {
                 let a = (&row[x - radius], &row[x + radius + 1]);
                 let mut result = [0; 3];
                 if fraction == 0 {
-                    for c in 0..3 {
-                        result[c] = ((u64::from(a.1[c] - a.0[c]) + radius as u64) / inner) as u16;
+                    for (c, value) in result.iter_mut().enumerate() {
+                        *value = ((u64::from(a.1[c] - a.0[c]) + radius as u64) / inner) as u16;
                     }
                 } else {
                     let b = (&row[x - radius - 1], &row[x + radius + 2]);
-                    for c in 0..3 {
-                        result[c] = blend(
+                    for (c, value) in result.iter_mut().enumerate() {
+                        *value = blend(
                             (u64::from(a.1[c] - a.0[c]) + radius as u64) / inner,
                             fraction,
                             (u64::from(b.1[c] - b.0[c]) + radius as u64 + 1) / outer,
@@ -440,14 +467,17 @@ pub(super) fn blend(inner: u64, fraction: u32, outer: u64) -> u16 {
 mod tests {
     use super::*;
     fn rgb(bytes: Vec<u8>, dimensions: [usize; 2]) -> Scene {
-        Scene::new(Arc::new(
-            Frame::new(
-                dimensions[0],
-                dimensions[1],
-                FramePixels::Rgb24(bytes.into()),
-            )
-            .unwrap(),
-        ))
+        Scene::new(
+            Arc::new(
+                Frame::new(
+                    dimensions[0],
+                    dimensions[1],
+                    FramePixels::Rgb24(bytes.into()),
+                )
+                .unwrap(),
+            ),
+            None,
+        )
         .unwrap()
     }
     #[test]
@@ -480,6 +510,7 @@ mod tests {
         let dense = Scene {
             frame: frame.clone(),
             dimensions: [width, height],
+            response: None,
             sites: None,
             prefix: prefix_sums([width, height], |x, y| {
                 let mut sum = [0f64; 3];
@@ -508,7 +539,7 @@ mod tests {
         let restored = Arc::new(Frame::from_checkpoint(&saved).unwrap());
         assert!(restored.same_pixels(&frame));
         for frame in [frame, restored] {
-            let scene = Scene::new(frame).unwrap();
+            let scene = Scene::new(frame, None).unwrap();
             assert!(scene.prefix.is_empty());
             assert!(!scene.stores_prefixes());
             for y in 0..height {
@@ -546,6 +577,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn response_matrix_keeps_grey_neutral_and_mutes_saturated_green() {
+        let matrix = [
+            0.700, 0.182, 0.118, 0.090, 0.663, 0.247, 0.001, 0.259, 0.740,
+        ];
+        let frame = |bytes: [u8; 3]| {
+            Arc::new(Frame::new(1, 1, FramePixels::Rgb24(bytes.to_vec().into())).unwrap())
+        };
+        let plain_grey = Scene::new(frame([128; 3]), None).unwrap().linear(0, 0);
+        let grey = Scene::new(frame([128; 3]), Some(matrix))
+            .unwrap()
+            .linear(0, 0);
+        assert_eq!(grey, plain_grey);
+        assert!(grey.iter().all(|&v| v == grey[0]));
+        let plain_green = Scene::new(frame([40, 150, 50]), None).unwrap().linear(0, 0);
+        let green = Scene::new(frame([40, 150, 50]), Some(matrix))
+            .unwrap()
+            .linear(0, 0);
+        let spread = |v: [u16; 3]| v.iter().max().unwrap() - v.iter().min().unwrap();
+        assert!(green[1] < plain_green[1]);
+        assert!(spread(green) < spread(plain_green));
+    }
     #[test]
     fn binning_integrates_linear_light_and_preserves_flat_fields() {
         let flat = rgb(vec![91; 7 * 5 * 3], [7, 5]);

@@ -67,9 +67,11 @@ updates the cursor and exact bit count, then raises the configured IRQ. A
 frame can cross from either bank into the other; crossing sets the bank-start
 status. The interrupt level remains high while any status bit is pending, so
 the controller re-pends it after a partial acknowledgment and end of interrupt.
-Acknowledging the last bit lowers the line. Early advancement is inert. The declared
-throughput is 64 luma samples per virtual tick; setup, pause and finish take
-two ticks. These are model clocks, independent of host elapsed time.
+Acknowledging the last bit lowers the line. Early advancement is inert. Decoding
+and setup/pause/finish keep the declared 64 luma samples per virtual tick (setup,
+pause and finish take two ticks). Encoding uses 16 luma samples per virtual tick:
+that rate is inferred from the 60p limit and stock's movie flush order, not
+measured on silicon. These are model clocks, independent of host elapsed time.
 
 GOPs start with a fresh IDR and constant SPS/PPS IDs. Software checkpoints
 share immutable binary input blobs for only the current GOP (at most 120

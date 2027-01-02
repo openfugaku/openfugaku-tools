@@ -39,6 +39,13 @@
     ]
   },
   "analog_levels": 1024,
+  "nand_configuration": {
+    "x100t-111": {
+      "offset": 917504,
+      "size": 16384,
+      "sha256": "e77531c6d3d21d509b1704d26884d408138f5d36fdca1ba8959f731dc1d3080c"
+    }
+  },
   "boot": {
     "sd": {
       "hold": [

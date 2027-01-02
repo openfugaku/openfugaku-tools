@@ -1287,3 +1287,109 @@ fn raf_history_and_replay_share_the_installed_frame_and_checkpoint_counts() {
     session.restore(&current).unwrap();
     assert!(input.lock().unwrap().current.same_pixels(&replayed));
 }
+
+fn usb_session() -> Session {
+    let cable = fujimod_emulator_exr2_resources::Wire::logic_level(false);
+    let endpoint = fujimod_emulator_exr2_io::usb::Options {
+        endpoints: Some(fujimod_emulator_parts_usb::usb_endpoint::EndpointOptions {
+            transfer_ticks: 4,
+            packet_bytes: 64,
+            dma_limit: 1024,
+            out_endpoints: vec![(0, 0), (1, 1)],
+            in_endpoints: vec![(0x80, 0), (0x82, 1), (0x83, 2)],
+        }),
+    };
+    let usb = fujimod_emulator_exr2_io::usb::UsbController::new(
+        endpoint,
+        fujimod_emulator_exr2_io::usb::Wiring {
+            cable: match &cable {
+                fujimod_emulator_exr2_resources::Wire::LogicLevel(level) => level.clone(),
+                _ => unreachable!(),
+            },
+            endpoints: Some(fujimod_emulator_parts_usb::usb_endpoint::Wiring {
+                irq: InterruptLine::Shared(84),
+                dma_irq: InterruptLine::Shared(85),
+                ram_bytes: 0x10000,
+            }),
+        },
+    )
+    .unwrap();
+    let mut bus = Bus::new(Mode::Strict);
+    let usb_id = bus
+        .register_windows(
+            vec![
+                fujimod_emulator_devices::graph::Mapping {
+                    base: 0xfff54000,
+                    size: 0x1000,
+                },
+                fujimod_emulator_devices::graph::Mapping {
+                    base: 0xfff55000,
+                    size: 0x1000,
+                },
+            ],
+            Box::new(usb),
+        )
+        .unwrap();
+    let graph: factory::Graph = serde_json::from_value(serde_json::json!({
+        "processors":[{"model":"cortex-r5f","registers":[],"released":true,"mprofile":null,"rprofile":{"cp14_identity":21930,"tcm":{"btcm":{"bytes":4096,"reset":1879048193},"atcm":{"bytes":8192,"reset":4294934529u32}}}}],
+        "ram":[{"base":0,"size":4096}],"dma_mappings":[{"address":0,"physical":0,"size":4096,"permissions":3}],
+        "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
+        "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
+    }))
+    .unwrap();
+    let interrupts = fujimod_emulator::board::InterruptMap::gic_v3(
+        0xfa00_0000,
+        0xfa08_0000,
+        0x20000,
+        1,
+        512,
+        fujimod_emulator_devices::gic::SecurityStates::One,
+    )
+    .unwrap();
+    let board = graph
+        .build(
+            factory::Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            bus,
+            Some(interrupts),
+        )
+        .unwrap();
+    let mut resources = Resources::default();
+    resources.wires.insert("usb_cable".into(), cable);
+    resources
+        .users
+        .insert("usb_cable".into(), Default::default());
+    resources.users.get_mut("usb_cable").unwrap().insert(usb_id);
+    Session {
+        definition: serde_json::json!({"fixture":"usb-session"}),
+        board,
+        controls: None,
+        contact_driver: None,
+        initial_positions: Default::default(),
+        resources,
+        nodes: BTreeMap::from([("usb".into(), usb_id)]),
+        contacts: BTreeMap::new(),
+        power_cycle: None,
+        window_action: None,
+        recording_frames: Default::default(),
+    }
+}
+
+#[test]
+fn logic_input_reports_a_real_usb_detach_once_and_not_an_attach() {
+    let mut session = usb_session();
+    let event = |session: &Session| {
+        session.usb_status("usb").unwrap()["endpoint"]["registers"][0x34 / 4]
+            .as_u64()
+            .unwrap()
+    };
+    session.logic_input("usb_cable", false).unwrap();
+    assert_eq!(event(&session), 0);
+    session.logic_input("usb_cable", true).unwrap();
+    assert_eq!(event(&session), 0);
+    session.logic_input("usb_cable", false).unwrap();
+    assert_eq!(event(&session), 0x4000);
+    session.logic_input("usb_cable", false).unwrap();
+    assert_eq!(event(&session), 0x4000);
+    session.logic_input("usb_cable", true).unwrap();
+    assert_eq!(event(&session), 0x4000);
+}

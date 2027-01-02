@@ -1602,6 +1602,14 @@ fn exr2_construction_connects_the_x100t_leaf_shutter_sensor() {
         kind("external-frames")["model"]["radiometric"]["frames"],
         sensor
     );
+    let matrix = serde_json::json!([
+        0.700, 0.182, 0.118, 0.090, 0.663, 0.247, 0.001, 0.259, 0.740
+    ]);
+    assert_eq!(controls["calibration"]["response_matrix"], matrix);
+    assert_eq!(
+        kind("external-frames")["model"]["radiometric"]["calibration"]["response_matrix"],
+        matrix
+    );
 }
 
 #[test]

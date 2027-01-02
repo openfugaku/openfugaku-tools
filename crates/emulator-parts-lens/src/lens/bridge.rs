@@ -42,6 +42,9 @@ pub struct Bridge {
     configuration: Option<Configuration>,
     due: Option<u64>,
     position: i64,
+    /// Position units per edge of the last clocked motion, until a host pulse
+    /// at a coarser division completes its final step.
+    clocked_units: Option<u64>,
     /// Iris output (f-number squared) and its position/f-number calibration.
     aperture: Option<(
         fujimod_emulator_devices::parts::optics::ApertureHandle,
@@ -73,6 +76,7 @@ impl Bridge {
             wiring,
             configuration: None,
             due: None,
+            clocked_units: None,
             aperture: None,
             nd: None,
         })
@@ -210,8 +214,20 @@ impl Bridge {
         if configuration.control & 0xc0 != 0xc0 {
             return Ok(());
         }
+        // Stock stops the clock one edge short of the target, selects a coarser
+        // division and toggles the pad once: that pulse finishes the step in
+        // progress, so it is one edge of the clocked motion, not a coarse one.
+        let units = self.options.position_units_per_step / configuration.divider;
+        let units = if configuration.clock.is_some() {
+            self.clocked_units = Some(units);
+            units
+        } else {
+            self.clocked_units
+                .take()
+                .map_or(units, |fine| fine.min(units))
+        };
         let delta = edges
-            .checked_mul(self.options.position_units_per_step / configuration.divider)
+            .checked_mul(units)
             .and_then(|v| i64::try_from(v).ok())
             .ok_or("lens bridge travel overflow")?;
         self.position = self
@@ -229,10 +245,10 @@ impl Bridge {
     }
 }
 impl Device for Bridge {
-    fujimod_emulator_devices::checkpoint_fields!(configuration:Option<Configuration>,due:Option<u64>,position:i64);
+    fujimod_emulator_devices::checkpoint_fields!(configuration:Option<Configuration>,due:Option<u64>,position:i64,clocked_units:Option<u64>);
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
         Ok(
-            serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position}),
+            serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position,"clocked_units":self.clocked_units}),
         )
     }
 
@@ -240,7 +256,7 @@ impl Device for Bridge {
         "i2c-motor-bridge"
     }
     fn save(&self) -> serde_json::Value {
-        serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position})
+        serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position,"clocked_units":self.clocked_units})
     }
     fn read(&mut self, cx: &mut Cx<'_>, _: u64, _: u8) -> u64 {
         cx.unmodeled();
@@ -339,6 +355,31 @@ mod tests {
         *nd.lock().unwrap() = 1.0; // filter out
         b.step(moving(false), 0).unwrap();
         assert_eq!(*aperture.lock().unwrap(), 4.0);
+    }
+
+    #[test]
+    fn a_coarse_host_pulse_finishes_the_clocked_step() {
+        // X100T stock: f/5.6 to f/8 is 11 clocked edges at division 64, then one
+        // host pulse at division 8, for 12 units.
+        let mut b = bridge(Some([-109, 0]), -54).unwrap();
+        let clocked = Configuration {
+            clock: Some(Pwm {
+                period: 1,
+                counts: 2,
+                duty: 1,
+            }),
+            ..moving(false)
+        };
+        b.step(clocked, 11).unwrap();
+        let pulse = Configuration {
+            divider: 8,
+            ..moving(false)
+        };
+        b.step(pulse, 1).unwrap();
+        assert_eq!(b.position(), -42);
+        // Without a clocked motion before it, a pulse keeps its own size.
+        b.step(pulse, 1).unwrap();
+        assert_eq!(b.position(), -34);
     }
 
     #[test]

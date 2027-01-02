@@ -388,6 +388,7 @@ mod tests {
                 reference_white: [256; 3],
                 saturation_lux_seconds: 1.,
                 color_sample_weights: [2, 5, 2],
+                response_matrix: None,
             },
         )
         .unwrap();
@@ -428,6 +429,7 @@ mod tests {
             reference_white: [256; 3],
             saturation_lux_seconds: 1.,
             color_sample_weights: [2, 5, 2],
+            response_matrix: None,
         };
         let measure = |pixels: Vec<u8>, seconds: f64| {
             let frame = ExposedFrame::from_frame(
@@ -467,6 +469,7 @@ mod tests {
             reference_white: [256; 3],
             saturation_lux_seconds: 1.,
             color_sample_weights: [2, 5, 2],
+            response_matrix: None,
         };
         let frame = ExposedFrame::capture(&frames, &exposure, &aperture, calibration)
             .unwrap()

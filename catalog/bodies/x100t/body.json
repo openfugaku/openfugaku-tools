@@ -1288,9 +1288,9 @@
                       }
                     ],
                     "focus": {
-                      "infinity_position": -300,
+                      "infinity_position": -192,
                       "output": "lens_focus",
-                      "steps_per_mm": 267.0
+                      "steps_per_mm": 428.8
                     },
                     "gpio": "serial_gpio",
                     "nd": {
@@ -1962,7 +1962,7 @@
                     11.313708498984761
                   ],
                   [
-                    -11,
+                    -18,
                     16.0
                   ]
                 ]
@@ -2717,7 +2717,7 @@
             "pin": 6
           },
           "travel_limits": [
-            -109,
+            -102,
             0
           ]
         },
@@ -2782,18 +2782,6 @@
           "raw_dma_ticks": 1000,
           "readback_ticks": 750000,
           "cfa": [
-            1,
-            1,
-            2,
-            1,
-            1,
-            0,
-            1,
-            1,
-            0,
-            1,
-            1,
-            2,
             0,
             2,
             1,
@@ -2817,7 +2805,19 @@
             1,
             0,
             2,
-            1
+            1,
+            1,
+            1,
+            2,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            2
           ]
         },
         "peripheral_20_inputauxiliarycontrol": {
@@ -4130,6 +4130,17 @@
             302,
             545
           ],
+          "response_matrix": [
+            0.7,
+            0.182,
+            0.118,
+            0.09,
+            0.663,
+            0.247,
+            0.001,
+            0.259,
+            0.74
+          ],
           "sensor_cfa": [
             1,
             1,
@@ -4184,14 +4195,14 @@
           }
         },
         "focus_axis": {
-          "infinity_position": -300,
+          "infinity_position": -192,
           "output": "lens_focus",
-          "steps_per_mm": 267.0
+          "steps_per_mm": 428.8
         },
         "iris_mechanics": {
           "boundary": "end_stop",
           "travel_limits": [
-            -109,
+            -102,
             0
           ]
         },
@@ -4224,7 +4235,7 @@
               11.313708498984761
             ],
             [
-              -11.0,
+              -18.0,
               16.0
             ]
           ]

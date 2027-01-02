@@ -17914,6 +17914,19 @@
           },
           "type": "array"
         },
+        "response_matrix": {
+          "description": "Linear sRGB to white-balanced sensor RGB response, row by row.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 9,
+          "minItems": 9,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "sensor_cfa": {
           "description": "Declared sensor cfa.",
           "items": {
@@ -22743,6 +22756,34 @@
       ],
       "type": "object"
     },
+    "NandConfiguration": {
+      "additionalProperties": false,
+      "description": "A firmware's factory configuration image as stored in the body's NAND.",
+      "properties": {
+        "offset": {
+          "description": "Byte offset of the image in the NAND base.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "Lowercase SHA-256 digest of the stored image bytes.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Image length in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "size",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "NandGeometry": {
       "additionalProperties": false,
       "description": "NAND geometry installed in a camera body or storage part.",
@@ -25907,6 +25948,13 @@
         "manual": {
           "$ref": "#/$defs/ManualReference",
           "description": "Published manual identifying the controls."
+        },
+        "nand_configuration": {
+          "additionalProperties": {
+            "$ref": "#/$defs/NandConfiguration"
+          },
+          "description": "Factory configuration images stored in NAND, keyed by firmware identity.\nA firmware that loads its ADC window words from NAND declares the stored\npage here so a host can resolve calibrated bands before the firmware\nloads them into RAM.",
+          "type": "object"
         },
         "schema": {
           "description": "Document format version.",

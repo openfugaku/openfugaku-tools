@@ -64,6 +64,16 @@ pub struct PhysicalControls {
         tsify(optional, type = "number | null")
     )]
     pub analog_levels: Option<u16>,
+    /// Factory configuration images stored in NAND, keyed by firmware identity.
+    /// A firmware that loads its ADC window words from NAND declares the stored
+    /// page here so a host can resolve calibrated bands before the firmware
+    /// loads them into RAM.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "Partial<Record<string, NandConfiguration>>")
+    )]
+    pub nand_configuration: BTreeMap<String, NandConfiguration>,
     /// Confirmed inputs held while powering on.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(
@@ -81,6 +91,24 @@ pub struct PhysicalControls {
         tsify(optional)
     )]
     pub ladders: Vec<ControlLadder>,
+}
+
+/// A firmware's factory configuration image as stored in the body's NAND.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NandConfiguration {
+    /// Byte offset of the image in the NAND base.
+    pub offset: u64,
+    /// Image length in bytes.
+    pub size: u64,
+    /// Lowercase SHA-256 digest of the stored image bytes.
+    pub sha256: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1355,6 +1383,17 @@ impl PhysicalControls {
         }
         fujimod_catalog_identity::validate_id(&self.id)?;
         fujimod_catalog_identity::validate_id(&self.body_id)?;
+        for (firmware_id, image) in &self.nand_configuration {
+            fujimod_catalog_identity::validate_id(firmware_id)?;
+            if image.size == 0
+                || image.offset.checked_add(image.size).is_none()
+                || fujimod_catalog_identity::validate_sha256(&image.sha256).is_err()
+            {
+                return Err(format!(
+                    "NAND configuration {firmware_id} requires a positive extent and a lowercase SHA-256"
+                ));
+            }
+        }
         if self.analog_levels.is_some_and(|levels| levels < 2)
             || self.controls.is_empty()
             || self.manual.url.is_empty()

@@ -339,6 +339,25 @@ fn start_latches_input_and_destinations_and_queues_finish() {
 }
 
 #[test]
+fn encoding_takes_sixteen_luma_samples_per_tick_and_setup_stays_two() {
+    let mut h = TestHost::new();
+    let mut d = configured(&mut h);
+    input(&mut h, false);
+    h.now = 100;
+    write(&mut d, &mut h, 0xfff60c00, 0x8000);
+    // 64 x 32 luma samples at 16 per tick is 128 ticks; setup/stop stays two.
+    assert_eq!(d.next_deadline(h.now), Some(100 + 128));
+    let deadline = d.next_deadline(h.now).unwrap();
+    advance(&mut d, &mut h, deadline - 1);
+    assert_eq!(read(&mut d, &mut h, 0xfff60c24), 0);
+    advance_from_checkpoint(&mut d, &mut h, deadline);
+    assert_eq!(read(&mut d, &mut h, 0xfff60c24), 1 << 12);
+    write(&mut d, &mut h, 0xfff60c24, 1 << 12);
+    write(&mut d, &mut h, 0xfff60c00, 0x2000);
+    assert_eq!(d.next_deadline(h.now), Some(deadline + 2));
+}
+
+#[test]
 fn backend_selection_is_explicit() {
     assert!(serde_json::from_str::<avc::Options>("{}").is_err());
     assert!(serde_json::from_str::<avc::Options>(r#"{"backend":"automatic"}"#).is_err());

@@ -9,6 +9,9 @@ pub struct Calibration {
     pub reference_white: [u16; 3],
     pub saturation_lux_seconds: f64,
     pub color_sample_weights: [u8; 3],
+    /// Linear sRGB to white-balanced sensor RGB response, row by row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_matrix: Option<[f64; 9]>,
 }
 impl Calibration {
     pub fn validate(self) -> Result<Self, String> {
@@ -17,6 +20,9 @@ impl Calibration {
             || !self.saturation_lux_seconds.is_finite()
             || self.saturation_lux_seconds <= 0.
             || self.color_sample_weights.contains(&0)
+            || self
+                .response_matrix
+                .is_some_and(|matrix| matrix.iter().any(|v| !v.is_finite()))
         {
             return Err("invalid radiometric sensor calibration".into());
         }

@@ -174,3 +174,26 @@ fn connector_interrupt_sense_uses_only_selected_fields_and_physical_levels() {
         }
     }
 }
+#[test]
+fn input_status_reads_the_latch_of_a_driven_gpio_output_and_the_pad_otherwise() {
+    let mut m = model();
+    // Pin 3: latch low while the declared external level is high.
+    write(&mut m, 4, 0, 0x00080000);
+    assert_eq!(read(&mut m, 4, 0x14), 0xffff);
+    write(&mut m, 4, 4, 0x00080008);
+    write(&mut m, 4, 8, 0x00080008);
+    write(&mut m, 4, 0xc, 0x00c00000);
+    assert_eq!(read(&mut m, 4, 0x14), 0xfff7);
+    write(&mut m, 4, 0, 0x00080008);
+    assert_eq!(read(&mut m, 4, 0x14), 0xffff);
+    // Another function, a disabled pad or an input does not read the latch.
+    write(&mut m, 4, 0, 0x00080000);
+    write(&mut m, 4, 0xc, 0x00c00040);
+    assert_eq!(read(&mut m, 4, 0x14), 0xffff);
+    write(&mut m, 4, 0xc, 0x00c00000);
+    write(&mut m, 4, 8, 0x00080000);
+    assert_eq!(read(&mut m, 4, 0x14), 0xffff);
+    write(&mut m, 4, 8, 0x00080008);
+    write(&mut m, 4, 4, 0x00080000);
+    assert_eq!(read(&mut m, 4, 0x14), 0xffff);
+}

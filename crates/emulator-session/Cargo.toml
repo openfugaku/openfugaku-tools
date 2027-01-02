@@ -38,6 +38,7 @@ fujimod-emulator-exr2-images.workspace = true
 fujimod-emulator-exr2-io.workspace = true
 fujimod-emulator-exr2-storage.workspace = true
 fujimod-emulator-parts-lens.workspace = true
+fujimod-emulator-parts-usb.workspace = true
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

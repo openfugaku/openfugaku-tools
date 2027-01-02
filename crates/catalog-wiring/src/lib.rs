@@ -30,6 +30,10 @@ pub struct Located {
     pub scanner_stable_offset: Option<u32>,
     /// Where the running firmware keeps its loaded configuration block.
     pub calibration: Option<ConfigurationLocation>,
+    /// Factory configuration image stored in NAND for this firmware, when the
+    /// body declares one. A host resolves calibrated ADC bands from it before
+    /// the firmware loads them into RAM.
+    pub nand_configuration: Option<fujimod_catalog_controls::NandConfiguration>,
     /// Number of distinct values the body's ADC reports.
     pub analog_levels: u32,
 }
@@ -294,6 +298,10 @@ pub fn locate(selection: &ResolvedSelection) -> Result<Located, String> {
         "firmware control IDs",
     )?;
     let calibration = calibration_location(selection)?;
+    let nand_configuration = physical
+        .nand_configuration
+        .get(&selection.firmware.id)
+        .cloned();
     let resolver = Resolver {
         selection,
         ids: &ids,
@@ -311,6 +319,7 @@ pub fn locate(selection: &ResolvedSelection) -> Result<Located, String> {
             .as_ref()
             .map(|reader| reader.stable_offset),
         calibration,
+        nand_configuration,
         analog_levels: physical.analog_levels.map_or(65536, u32::from),
     })
 }
@@ -1645,6 +1654,29 @@ mod tests {
                 160
             ]
         );
+    }
+
+    #[test]
+    fn x100t_declares_its_nand_configuration_for_the_firmware() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("x100t-111")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        let declaration = located
+            .nand_configuration
+            .expect("x100t-111 NAND configuration");
+        assert_eq!(declaration.offset, 0xe0000);
+        assert_eq!(declaration.size, 0x4000);
+        assert_eq!(
+            declaration.sha256,
+            "e77531c6d3d21d509b1704d26884d408138f5d36fdca1ba8959f731dc1d3080c"
+        );
+        let x70 = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("x70-110")
+            .unwrap();
+        assert!(super::locate(&x70).unwrap().nand_configuration.is_none());
     }
 
     #[test]

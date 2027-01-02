@@ -72,6 +72,7 @@ fn frozen_scene_jobs_keep_latched_bytes_pair_order_and_pending_restore() {
             reference_white: [256; 3],
             saturation_lux_seconds: 1.,
             color_sample_weights: [1; 3],
+            response_matrix: None,
         },
         sensor,
         Arc::new(Mutex::new(fujimod_emulator_imaging::exposure::Exposure {

@@ -152,6 +152,20 @@ impl Pads {
             mux: field(3 + usize::from(pin.pin >= 8), 3u16 << mux_shift, mux_shift),
         })
     }
+    /// The input-status word samples the pad: a pad the GPIO function drives as an enabled output reads its
+    /// latch, any other pad its external level. A lens output driver init sets a GPIO output high and reads
+    /// the pin back to decide whether the driver is already started.
+    fn input_status(&self, port: usize) -> u32 {
+        let s = self.state.lock().unwrap();
+        let word = &s.registers[port];
+        let mut driven = word[1] & word[2] & u32::from(s.known[port]);
+        for pin in 0..16 {
+            if (word[3 + pin / 8] >> (2 * (pin % 8))) & 3 != 0 {
+                driven &= !(1 << pin);
+            }
+        }
+        (word[5] & !driven) | (u32::from(s.outputs[port]) & driven)
+    }
     /// The two-bit function latch selects GPIO (0) or a peripheral output.
     pub fn function(&self, pin: Pin) -> Result<u8, String> {
         pin.validate()?;
@@ -340,6 +354,9 @@ impl Device for Gpio {
             cx.unmodeled();
             return 0;
         };
+        if word == 5 {
+            return u64::from(self.pads.input_status(port));
+        }
         let s = self.pads.state.lock().unwrap();
         if word == 0 {
             u64::from(s.outputs[port])

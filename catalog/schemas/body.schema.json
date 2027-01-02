@@ -10106,6 +10106,19 @@
           },
           "type": "array"
         },
+        "response_matrix": {
+          "description": "Linear sRGB to white-balanced sensor RGB response, row by row.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 9,
+          "minItems": 9,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "sensor_cfa": {
           "description": "Declared sensor cfa.",
           "items": {

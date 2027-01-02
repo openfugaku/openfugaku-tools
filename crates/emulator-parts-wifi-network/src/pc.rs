@@ -117,6 +117,15 @@ impl Pc {
 
     /// A UDP datagram the camera sent to the PC's `port`: on a DISCOVER for
     /// this PC, the PC connects to the camera's NOTIFY port.
+    /// The camera holds a lease on the PC's network: as on a real LAN, the
+    /// PC's bridges may reach it before it has announced itself (a camera in
+    /// smartphone mode on a home network sends no DISCOVER).
+    pub fn lease_granted(&mut self, camera: ([u8; 6], [u8; 4])) {
+        if self.camera.is_none() {
+            self.camera = Some(camera);
+        }
+    }
+
     pub fn datagram(
         &mut self,
         options: &PcOptions,
@@ -151,6 +160,8 @@ impl Pc {
     /// Whether the PC has frames waiting to go out or bridges to look at.
     pub fn waiting(&self) -> bool {
         !self.pending.is_empty() || !self.bridged.is_empty() || !self.listeners.is_empty()
+            // A camera known from its lease: the next poll opens the bridges.
+            || self.camera.is_some()
     }
 
     /// Frames whose time has come, then bridged clients' frames. Bridges

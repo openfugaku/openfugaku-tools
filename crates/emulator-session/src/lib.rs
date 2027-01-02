@@ -131,6 +131,25 @@ impl Session {
     pub fn logic_input(&mut self, name: &str, high: bool) -> Result<(), String> {
         let level = self.resources.logic_level(name)?;
         let users = self.resources.wire_users(name)?;
+        let changed = level.high() != high;
+        if changed {
+            for &user in &users {
+                if self
+                    .board
+                    .inspect_capability::<dyn fujimod_emulator_devices::capability::UsbPort, _>(
+                        user,
+                        |_| Ok(()),
+                    )
+                    .is_ok()
+                {
+                    self.board
+                        .capability_input::<dyn fujimod_emulator_devices::capability::UsbPort, _>(
+                            user,
+                            |port, cx| port.cable_changed(cx, high),
+                        )?;
+                }
+            }
+        }
         level.drive(high);
         for user in users {
             self.board.inputs_changed(user)?;

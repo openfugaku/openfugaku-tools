@@ -359,7 +359,7 @@ fn connect_sensor(
                 "rolling_references": radiometry.rolling_references,
             },
             "calibration": calibration(color.full_scale, &color.reference_white, &color.sensor_cfa,
-                                       radiometry, false),
+                                       radiometry, false, color.response_matrix),
             "exposure": "sensor_exposure",
             "aperture": "lens_aperture",
             "projection": radiometry.projection,
@@ -386,7 +386,7 @@ fn connect_sensor(
         "aperture": "lens_aperture",
         "parameters": parameters,
         "calibration": calibration(color.full_scale, &color.reference_white, &color.sensor_cfa,
-                                   radiometry, true),
+                                   radiometry, true, color.response_matrix),
         "projection": radiometry.projection,
     });
     for node in nodes.iter_mut() {
@@ -531,6 +531,7 @@ fn calibration(
     cfa: &[u64],
     radiometry: &Radiometry,
     live: bool,
+    response_matrix: Option<[f64; 9]>,
 ) -> Value {
     let (reference_white, saturation) = match radiometry.live_view.as_ref().filter(|_| live) {
         Some(live) => (live.reference_white.as_slice(), live.saturation_lux_seconds),
@@ -539,12 +540,16 @@ fn calibration(
     let weights: Vec<usize> = (0..3)
         .map(|color| cfa.iter().filter(|&&c| c == color).count())
         .collect();
-    json!({
+    let mut calibration = json!({
         "full_scale": full_scale,
         "reference_white": reference_white,
         "saturation_lux_seconds": saturation,
         "color_sample_weights": weights,
-    })
+    });
+    if let Some(matrix) = response_matrix {
+        calibration["response_matrix"] = json!(matrix);
+    }
+    calibration
 }
 
 /// The host of the body's card slot with the run's virtual card: the card

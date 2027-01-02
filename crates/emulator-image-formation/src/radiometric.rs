@@ -734,6 +734,7 @@ mod tests {
                 reference_white: [256; 3],
                 saturation_lux_seconds: 1.,
                 color_sample_weights: [2, 5, 2],
+                response_matrix: None,
             },
             frames,
             exposure.clone(),
@@ -1024,6 +1025,7 @@ mod tests {
                         reference_white: [256, 192, 320],
                         saturation_lux_seconds: 1.,
                         color_sample_weights: [8, 20, 8],
+                        response_matrix: None,
                     };
                     let mut words = fujimod_emulator_devices::test_host::film_words();
                     words[0x200 / 4] = 257 | 193 << 16;

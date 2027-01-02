@@ -19,6 +19,7 @@ fn exposure_at_aperture(frame: Arc<Frame>, seconds: f64, aperture_squared: f64) 
             reference_white: [193, 257, 311],
             saturation_lux_seconds: 1.,
             color_sample_weights: [8, 20, 8],
+            response_matrix: None,
         },
     )
     .unwrap()
@@ -176,7 +177,7 @@ fn scene_prefix_and_readout_memos_use_complete_physical_keys() {
     let window = [500, 400, 240, 160];
     let mut a = exposure(frame.clone(), 0.0003);
     p.prepare_readout(&mut a, 0.2, grid, window).unwrap();
-    let scene = p.scenes.full_scene(&frame).unwrap();
+    let scene = p.scenes.full_scene(&frame, None).unwrap();
     let prepared = p.prepared.lock().unwrap();
     let old = prepared.as_ref().unwrap();
     let linear = old.linear.clone();
@@ -201,7 +202,10 @@ fn scene_prefix_and_readout_memos_use_complete_physical_keys() {
     ));
     let mut d = exposure(frame.clone(), 0.0005);
     p.prepare_readout(&mut d, 0.6, grid, window).unwrap();
-    assert!(Arc::ptr_eq(&scene, &p.scenes.full_scene(&frame).unwrap()));
+    assert!(Arc::ptr_eq(
+        &scene,
+        &p.scenes.full_scene(&frame, None).unwrap()
+    ));
     assert!(!Arc::ptr_eq(
         &linear,
         &p.prepared.lock().unwrap().as_ref().unwrap().linear
@@ -209,7 +213,10 @@ fn scene_prefix_and_readout_memos_use_complete_physical_keys() {
     let mut e = exposure(frame.clone(), 0.0005);
     p.prepare_readout(&mut e, 0.6, grid, [2000, 1000, 240, 160])
         .unwrap();
-    assert!(Arc::ptr_eq(&scene, &p.scenes.full_scene(&frame).unwrap()));
+    assert!(Arc::ptr_eq(
+        &scene,
+        &p.scenes.full_scene(&frame, None).unwrap()
+    ));
     assert_ne!(e.filtered.as_ref().unwrap().materialize().len(), 0);
 }
 #[test]
@@ -358,7 +365,7 @@ fn invalid_readout_geometry_refuses_before_changing_the_exposure() {
 fn vectorizable_response_rounding_matches_canonical_full_precision() {
     let dimensions = [256, 256];
     let frame = Frame::new(256, 256, FramePixels::Rgb24(vec![0; 256 * 256 * 3].into())).unwrap();
-    let scene = Arc::new(scene::Scene::new(Arc::new(frame)).unwrap());
+    let scene = Arc::new(scene::Scene::new(Arc::new(frame), None).unwrap());
     let coordinates = Arc::new(readout::Coordinates::full(dimensions));
     // Every possible linear ADC input, including half-way quantization values,
     // underflow, saturation and finite scales whose intermediate overflows.

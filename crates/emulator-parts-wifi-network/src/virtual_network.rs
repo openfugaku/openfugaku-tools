@@ -569,6 +569,9 @@ impl Network {
             transaction: repr.transaction_id,
             expires_ms: now_ms.saturating_add(u64::from(DHCP_LEASE_SECONDS) * 1000),
         });
+        if message_type == DhcpMessageType::Ack {
+            self.pc.lease_granted((client, offered));
+        }
         let dns = [
             Ipv4Address::new(
                 ap.dns_servers[0][0],

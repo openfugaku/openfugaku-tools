@@ -244,6 +244,10 @@ pub trait UsbPort {
     fn host_in_wants_token(&self, endpoint: u8) -> Result<bool, String>;
     /// The largest bulk packet.
     fn packet_bytes(&self) -> Result<usize, String>;
+    /// Deliver a physical cable edge. Models without a cable event do nothing.
+    fn cable_changed(&mut self, _cx: &mut Cx<'_>, _connected: bool) -> Result<(), String> {
+        Ok(())
+    }
 }
 impl Capability for dyn UsbPort {
     fn of(device: &dyn Device) -> Option<&Self> {

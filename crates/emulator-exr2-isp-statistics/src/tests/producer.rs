@@ -369,6 +369,7 @@ fn switching_from_sensor_statistics_restores_the_external_span_layout() {
                 reference_white: [256; 3],
                 saturation_lux_seconds: 1.,
                 color_sample_weights: [2, 5, 2],
+                response_matrix: None,
             },
         )
         .unwrap(),
@@ -694,6 +695,7 @@ fn radiometric_and_packed_metering_refuse_competing_bank_sources() {
                 reference_white: [256; 3],
                 saturation_lux_seconds: 1.,
                 color_sample_weights: [2, 5, 2],
+                response_matrix: None,
             },
         )
         .unwrap(),

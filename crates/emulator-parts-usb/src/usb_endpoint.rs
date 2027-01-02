@@ -291,6 +291,12 @@ impl Endpoint {
     pub fn packet_bytes(&self) -> usize {
         self.options.packet_bytes
     }
+    /// Latch the core's cable-disconnect event. Bit 14's disconnect meaning
+    /// is provisional: it comes from the stock firmware's event handler, not
+    /// from a hardware measurement.
+    pub fn cable_disconnected(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
+        self.flag(cx, 0x34, 0x4000)
+    }
     pub fn host_reset(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         if self.active.is_some() {
             return Err("USB bus reset during active DMA unsupported".into());

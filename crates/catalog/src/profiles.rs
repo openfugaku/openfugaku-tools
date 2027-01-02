@@ -634,6 +634,9 @@ pub struct CaptureColor {
     pub radiometry: Option<Radiometry>,
     /// Declared reference white.
     pub reference_white: Vec<u64>,
+    /// Linear sRGB to white-balanced sensor RGB response, row by row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_matrix: Option<[f64; 9]>,
     /// Declared sensor cfa.
     pub sensor_cfa: Vec<u64>,
     /// Declared sensor image area.

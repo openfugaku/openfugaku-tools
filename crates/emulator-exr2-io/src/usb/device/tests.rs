@@ -1,6 +1,7 @@
 use super::*;
 use fujimod_emulator_devices::{
     bus::InterruptLine,
+    capability::UsbPort,
     test_host::ram::{Effect, Ram},
 };
 const CORE: u64 = super::super::CORE as u64;
@@ -128,6 +129,55 @@ fn endpoint_controls_take_precedence_and_dma_keeps_exact_deadline() {
     );
     assert!(host.effects.contains(&Effect::Irq(85, true)));
     assert_eq!(model.save()["startup"]["configured"], false);
+}
+#[test]
+fn unplugging_sets_the_disconnect_event_and_acknowledge_clears_it() {
+    let (mut model, cable) = model(true);
+    let mut host = Ram::new(0x10000);
+    cable.drive(true);
+    assert_eq!(read(&mut model, &mut host, CORE + 0x34, 2), 0);
+    assert!(host.effects.is_empty());
+    <UsbController as UsbPort>::cable_changed(&mut model, &mut host.cx(), false).unwrap();
+    assert_eq!(read(&mut model, &mut host, CORE + 0x34, 2), 0x4000);
+    assert_eq!(
+        host.effects
+            .iter()
+            .filter(|e| **e == Effect::Irq(84, true))
+            .count(),
+        1
+    );
+    <UsbController as UsbPort>::cable_changed(&mut model, &mut host.cx(), false).unwrap();
+    assert_eq!(
+        host.effects
+            .iter()
+            .filter(|e| **e == Effect::Irq(84, true))
+            .count(),
+        1
+    );
+    write(&mut model, &mut host, CORE + 0x5c, 2, 0xbfff);
+    assert_eq!(read(&mut model, &mut host, CORE + 0x34, 2), 0);
+    assert_eq!(host.effects.last(), Some(&Effect::Irq(84, false)));
+    <UsbController as UsbPort>::cable_changed(&mut model, &mut host.cx(), true).unwrap();
+    assert_eq!(read(&mut model, &mut host, CORE + 0x34, 2), 0);
+    assert_eq!(
+        host.effects
+            .iter()
+            .filter(|e| **e == Effect::Irq(84, true))
+            .count(),
+        1
+    );
+}
+#[test]
+fn a_masked_disconnect_event_latches_without_raising_the_irq() {
+    let (mut model, cable) = model(true);
+    let mut host = Ram::new(0x10000);
+    cable.drive(true);
+    write(&mut model, &mut host, CORE + 0x48, 2, 0x4000);
+    <UsbController as UsbPort>::cable_changed(&mut model, &mut host.cx(), false).unwrap();
+    assert_eq!(read(&mut model, &mut host, CORE + 0x34, 2), 0x4000);
+    assert!(!host.effects.contains(&Effect::Irq(84, true)));
+    write(&mut model, &mut host, CORE + 0x48, 2, 0);
+    assert_eq!(host.effects.last(), Some(&Effect::Irq(84, true)));
 }
 #[test]
 fn unproven_startup_command_and_width_refuse_without_mutation() {

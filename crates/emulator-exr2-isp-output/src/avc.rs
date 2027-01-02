@@ -1,7 +1,8 @@
 //! Register-driven FFF60000 AVC codec. Encoding consumes packed YYCbCr;
 //! alternate decoding consumes Annex B stream banks and publishes I420 frames.
-//! DMA precedes status/IRQ publication. The declared clock is 64 luma samples
-//! per tick (setup/stop: two ticks), independent of host codec speed.
+//! DMA precedes status/IRQ publication. Decoding and setup/stop keep the
+//! declared 64 luma samples per tick; encoding uses 16 luma samples per tick,
+//! inferred from the 60p limit and stock's flush order, not measured on silicon.
 use fujimod_emulator_devices::exr2::irq_routes::Irq;
 use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
 use fujimod_emulator_image_codecs::h264::{self, Codec, Config};
@@ -266,7 +267,10 @@ impl AvcCodec {
             cx.ram_bytes(*address, *length)?;
         }
         self.state.pending = Some(Pending {
-            deadline: due(cx.now(), (config.width * config.height).div_ceil(64) as u64)?,
+            // Encoding is slower than decoding: 16 luma samples per tick is
+            // inferred from the 60p limit and stock's movie flush order, not
+            // measured on silicon. Decode and setup/stop keep their clocks.
+            deadline: due(cx.now(), (config.width * config.height).div_ceil(16) as u64)?,
             writes,
             cursor: cursor as u32,
             bank: bank as u32,
