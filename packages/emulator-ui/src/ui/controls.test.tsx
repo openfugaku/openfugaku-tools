@@ -1,3 +1,5 @@
+import xe5Controls from '../../../../catalog/bodies/xe5/controls.json';
+import { bodyPanel } from '../panels';
 import type { PhysicalControls } from 'fujimod';
 import x70 from '../../../../catalog/bodies/x70/controls.json';
 import { render } from '@solidjs/web';
@@ -717,4 +719,103 @@ test('a catalog power switch sends positions and waits for the modeled supply st
   expect(engine.setPosition).toHaveBeenLastCalledWith(id, 'RUN');
   expect(session.powered).toBe(false);
   expect(engine.power).not.toHaveBeenCalled();
+});
+
+test('X-E5 film, aperture, command dials and buttons reach the engine independently', () => {
+  const film = xe5Controls.controls.film_simulation_dial;
+  const ring = xe5Controls.controls.aperture_ring;
+  const commands = ['front_command_dial', 'rear_command_dial'];
+  const buttons = [
+    ...xe5Controls.ladders.flatMap((ladder) => ladder.rungs.map((band) => band.control_id)),
+    'control_lever.toward_lens',
+    'control_lever.toward_grip',
+  ];
+  const { host, engine, session } = mount(
+    [
+      {
+        id: 'film_simulation_dial',
+        label: film.name,
+        kind: 'dial',
+        supported: true,
+        positions: film.positions,
+        initial: film.positions[0]!.id,
+      },
+      {
+        id: 'aperture_ring',
+        label: ring.name,
+        kind: 'dial',
+        supported: true,
+        positions: ring.positions,
+        initial: 'A',
+      },
+      ...commands.map((id) => ({
+        id,
+        label: id,
+        kind: 'dial' as const,
+        supported: true,
+        relative: true,
+      })),
+      ...buttons.map((id) => ({ id, label: id, kind: 'button' as const, supported: true })),
+    ],
+    bodyPanel('xe5')!,
+  );
+  const stop = session.listen();
+  session.powered = true;
+  flush();
+  const turn = (id: string, key: string) => {
+    const slider = host.querySelector('[role="slider"][data-id="' + id + '"]')!;
+    slider.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    flush();
+    return slider.getAttribute('aria-valuetext');
+  };
+  expect(turn('aperture_ring', 'ArrowRight')).toBe(ring.positions[1]!.id);
+  expect(engine.setPosition).toHaveBeenLastCalledWith('aperture_ring', ring.positions[1]!.id);
+  expect(turn('aperture_ring', 'ArrowLeft')).toBe('A');
+  expect(engine.setPosition).toHaveBeenLastCalledWith('aperture_ring', 'A');
+  expect(buttons).toContain('bluetooth_button');
+  for (const p of film.positions.slice(1)) {
+    expect(turn('film_simulation_dial', 'ArrowRight')).toBe(p.id);
+    expect(engine.setPosition).toHaveBeenLastCalledWith('film_simulation_dial', p.id);
+  }
+  for (const p of film.positions.slice(0, -1).reverse()) {
+    expect(turn('film_simulation_dial', 'ArrowLeft')).toBe(p.id);
+    expect(engine.setPosition).toHaveBeenLastCalledWith('film_simulation_dial', p.id);
+  }
+  for (const id of commands) {
+    turn(id, 'ArrowRight');
+    turn(id, 'ArrowLeft');
+  }
+  expect(engine.rotate.mock.calls).toEqual(
+    commands.flatMap((id) => [
+      [id, 1],
+      [id, -1],
+    ]),
+  );
+  for (const id of buttons) {
+    const button = host.querySelector<HTMLButtonElement>('button[data-id="' + id + '"]');
+    expect(button, id).toBeTruthy();
+    button!.setPointerCapture = vi.fn();
+    button!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(engine.press).toHaveBeenLastCalledWith(id, undefined);
+    button!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    expect(engine.release).toHaveBeenLastCalledWith(id);
+  }
+  stop();
+});
+
+test('X-E5 without a ring keeps Bluetooth active and cannot send aperture changes', () => {
+  const { host, engine, session } = mount(
+    [{ id: 'bluetooth_button', label: 'Bluetooth', kind: 'button', supported: true }],
+    bodyPanel('xe5')!,
+  );
+  session.powered = true;
+  flush();
+  const ring = host.querySelector('[role="slider"][data-id="aperture_ring"]')!;
+  expect(ring.getAttribute('aria-disabled')).toBe('true');
+  ring.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  expect(engine.setPosition).not.toHaveBeenCalled();
+  expect(engine.rotate).not.toHaveBeenCalled();
+  expect(
+    host.querySelector<HTMLButtonElement>('button[data-id="bluetooth_button"]')!.disabled,
+  ).toBe(false);
 });
