@@ -1973,6 +1973,14 @@ impl Board {
             .map_err(error)?;
         Ok((n.irq, n.undefined, n.data_abort, n.prefetch_abort))
     }
+    /// The last ARMv7-A abort `core` took: (pc, LR of the interrupted mode,
+    /// fault address, fault status, whether it was an instruction fetch), or
+    /// None. Only Dynarmic records it.
+    #[allow(clippy::type_complexity)]
+    fn armv7a_last_abort(&self, core: usize) -> PyResult<Option<(u32, u32, u32, u32, bool)>> {
+        let abort = self.board()?.armv7a_last_abort(core).map_err(error)?;
+        Ok(abort.map(|a| (a.pc, a.lr, a.address, a.status, a.fetch)))
+    }
     fn display_frame_count(&self, output: usize) -> PyResult<u64> {
         self.board()?.display_frame_count(output).map_err(error)
     }

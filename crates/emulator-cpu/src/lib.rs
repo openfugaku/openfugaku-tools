@@ -1437,6 +1437,11 @@ pub trait Cpu {
     fn exception_entries(&self) -> Option<armv7a::Entries> {
         None
     }
+    /// The last ARMv7-A abort this backend entered, if it records them.
+    /// Diagnostic: not part of a snapshot.
+    fn last_abort(&self) -> Option<armv7a::AbortRecord> {
+        None
+    }
     /// Set the wired affinity for a backend that implements MPIDR reads.
     /// The board supplies these reads for backends that use its instruction observer.
     fn set_armv7a_affinity(&self, _mpidr: u32) -> Result<(), String> {

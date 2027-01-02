@@ -77,6 +77,13 @@ impl Core {
         Ok(())
     }
 
+    /// LR of the mode the exception just entered interrupted.
+    pub(super) fn interrupted_lr(&self) -> u32 {
+        self.spsr()
+            .and_then(bank)
+            .map_or(0, |mode| self.banks.borrow().sp_lr[mode][1])
+    }
+
     pub(super) fn set_fpexc(&self, value: u32) -> Result<(), String> {
         if value & !0x4000_0000 != 0 {
             return Err("Dynarmic only supports the FPEXC enable bit".into());
