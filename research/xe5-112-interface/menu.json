@@ -1,0 +1,68 @@
+{
+  "pages": {
+    "image": {
+      "names": ["Rezept", "Recipe"],
+      "items": [
+        ["film dial", "0x0", "FS1", "FS1"],
+        ["film dial", "0x1", "FS2", "FS2"],
+        ["film dial", "0x2", "FS3", "FS3"],
+        ["image", "0x28", "Filmsimulation", "Film simulation"],
+        ["image", "0x91", "C1-C7 wählen", "Choose C1-C7"],
+        ["image", "0x92", "C1-C7 bearbeiten", "Edit C1-C7"]
+      ]
+    },
+    "focus": {
+      "names": ["Fokus", "Focus"],
+      "items": [
+        ["focus", "0x4b", "AF-Modus", "AF mode"],
+        ["focus", "0x5a", "Fokusfeld", "Focus area"],
+        ["focus", "0x1e", "Gesicht und Augen", "Faces and eyes"],
+        ["focus", "0x22a", "Motiverkennung", "Subject detection"],
+        ["focus", "0xba", "MF-Hilfe", "MF assist"]
+      ]
+    },
+    "photo": {
+      "names": ["Foto", "Photo"],
+      "items": [
+        ["image", "0x6e", "Bildqualität", "Image quality"],
+        ["image", "0x6c", "Bildgröße", "Image size"],
+        ["photo", "0x1", "ISO", "ISO"],
+        ["photo", "0xe4", "Verschluss", "Shutter"],
+        ["photo", "0x54", "Selbstauslöser", "Self-timer"],
+        ["photo", "0x69", "Bildstabilisator", "Stabilizer"]
+      ]
+    },
+    "setup": {
+      "names": ["Setup", "Setup"],
+      "items": [
+        ["net", "0x24e", "USB-Modus", "USB mode"],
+        ["net", "0x249", "Bluetooth", "Bluetooth"],
+        ["setup", "0xa7", "Display", "Display"],
+        ["setup", "0xa8", "Energie", "Power"],
+        ["setup", "0xf7", "Karte und Uhr", "Card and clock"]
+      ]
+    },
+    "screen": {
+      "items": [
+        ["screen", "0x154", "Helligkeit Display", "Screen brightness"],
+        ["screen", "0x151", "Helligkeit Sucher", "Viewfinder brightness"],
+        ["screen", "0x157", "Bild nach der Aufnahme", "Image review"],
+        ["screen", "0x15c", "Gitterlinien", "Framing guide"],
+        ["screen", "0x203", "Wasserwaage", "Level"],
+        ["screen", "0x161", "Anzeigen wählen", "Choose indicators"]
+      ]
+    },
+    "user": {
+      "items": [
+        ["user", "0xbd", "Karte formatieren", "Format card"],
+        ["user", "0xa5", "Datum und Zeit", "Date and time"],
+        ["user", "0xbf", "Sprache", "Language"],
+        ["user", "0xfa", "Sensor reinigen", "Sensor cleaning"]
+      ]
+    }
+  },
+  "switch": {
+    "to_full": ["Alle Einstellungen", "All settings"],
+    "to_simple": ["Einfaches Menü", "Simple menu"]
+  }
+}
