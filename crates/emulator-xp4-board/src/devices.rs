@@ -1176,6 +1176,30 @@ impl Devices {
         self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
+    /// X-Processor Pro JPEG encoder: the same IP block with the XPP
+    /// last-write register contract (the catalog-boot path's `Model::Jpeg`).
+    pub fn xpp_jpeg_encoder(&mut self, base: u64, irq: u32, run_ticks: u64) -> Result<(), String> {
+        let model = fujimod_emulator_ip::jpeg::Encoder::new(
+            "xpp-jpeg-encoder",
+            base,
+            irq,
+            run_ticks,
+            fujimod_emulator_ip::jpeg::Registers::LastWrite,
+        )?;
+        let windows = model.windows();
+        if windows
+            .iter()
+            .any(|&(lo, hi)| self.windows.iter().any(|&(a, b, _)| lo < b && a < hi))
+        {
+            return Err("Overlapping X-Processor Pro JPEG encoder window".into());
+        }
+        let id = self.models.len();
+        self.windows
+            .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
+        self.models.push(Some(Box::new(model)));
+        self.deadline_inputs.insert(id, Vec::new());
+        Ok(())
+    }
     pub fn jpeg_decoder(&mut self, wiring: &crate::definition::JpegDecoder) -> Result<(), String> {
         let model = fujimod_emulator_ip::jpeg::Decoder::new(
             "xp4-jpeg-decoder",
@@ -3061,8 +3085,13 @@ impl Devices {
     }
     /// The imaging control page, less the frame interrupt words at `hole`
     /// that the frame sync owns.
-    pub fn xpp_imaging_control(&mut self, base: u64, hole: Option<u64>) -> Result<(), String> {
-        use fujimod_emulator_xpp::imaging::{Control, WINDOW};
+    pub fn xpp_imaging_control(
+        &mut self,
+        base: u64,
+        hole: Option<u64>,
+        readout: Option<(u64, u32, u64, Option<u64>)>,
+    ) -> Result<(), String> {
+        use fujimod_emulator_xpp::imaging::{Control, Readout, WINDOW};
         use fujimod_emulator_xpp::sync::INTERRUPT_WINDOW;
         if self
             .windows
@@ -3080,6 +3109,15 @@ impl Devices {
             Some(_) => return Err("Frame interrupt words outside the imaging control page".into()),
         };
         let model = Control::new(base)?;
+        let model = match readout {
+            Some((offset, irq, ticks, frame_period)) => model.with_readout(Readout {
+                offset,
+                irq,
+                ticks,
+                frame_period,
+            })?,
+            None => model,
+        };
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows

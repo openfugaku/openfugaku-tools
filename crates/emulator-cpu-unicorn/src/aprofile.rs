@@ -33,6 +33,7 @@ mod translation_attributes;
 #[cfg(test)]
 mod translation_attributes_tests;
 pub use coherent_cpu::{CoherenceDomain, CoherenceOptions};
+pub mod abort_recorder;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
@@ -1189,6 +1190,7 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
+        abort_recorder::note_block(self.id.get(), b.address);
         for (_, hook) in self.index.borrow().blocks.at(b.address) {
             if let Hook::Block { callback, data, .. } = *hook {
                 unsafe { callback(b, data) }
@@ -1665,6 +1667,39 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
                 }
             }
             return e.cpu.stop();
+        }
+        if abort_recorder::armed()
+            && matches!(
+                exception,
+                arm::Exception::PrefetchAbort | arm::Exception::DataAbort
+            )
+        {
+            let fetch = exception == arm::Exception::PrefetchAbort;
+            let mut gprs = Vec::with_capacity(13);
+            if e.a32 {
+                for index in 0..13u8 {
+                    gprs.push(e.scalar(arm::CORE[usize::from(index)])?);
+                }
+            }
+            let accounting = e.accounting();
+            let head = accounting.counters().1;
+            let oldest = head.saturating_sub(24);
+            let mut spans = Vec::with_capacity((head - oldest) as usize);
+            for index in (oldest..head).rev() {
+                let span = accounting.span(index);
+                spans.push((span.address, span.instructions));
+            }
+            abort_recorder::note_fault(
+                e.id.get(),
+                fetch,
+                e.scalar(Register::Pc)?,
+                e.scalar(if e.a32 { arm::CPSR } else { Register::Pstate })?,
+                e.scalar(if e.a32 { arm::CORE[13] } else { Register::Sp })?,
+                e.scalar(if e.a32 { arm::CORE[14] } else { Register::X(30) })?,
+                e.count.get(),
+                gprs,
+                spans,
+            );
         }
         e.exception.set(Some(exception));
         e.cpu.stop()

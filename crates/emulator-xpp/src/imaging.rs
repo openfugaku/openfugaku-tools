@@ -86,6 +86,22 @@ const WRITE: u8 = 0x81;
 const MAX_LOGGED_FRAMES: usize = 1024;
 const READOUT_ENABLE: u64 = 0x1c;
 const READOUT_STATUS: u64 = 0x20;
+
+/// One half of a readout geometry window word: the firmware programs the
+/// readout line and column windows as `(origin & 0x3fff) << 16 |
+/// (size & 0x3fff)`. X-Pro2 5.11 driver `0xaf1754` validates the sizes as
+/// `1..=0x2fff` and writes channel `+0xc4` as `(x_origin << 16) | x_size`
+/// and `+0xc8` as `(line_origin << 16) | line_size`; a production still
+/// programs `+0xc8 = 0x9402f3`, which is a 755-line band starting at sensor
+/// line 148, not a 9,700,083-line readout. X-T20 2.11 programs the same
+/// channel with the same packing (observed `+0xc8 = 0x061a0c00`, a 3072-line
+/// band at line 1562), and every word read with a zero origin half decodes
+/// to exactly the plain value the device used before. The line origin is the
+/// sensor row the band starts at; the mosaic phase of the written band is
+/// still taken from the buffer rows (see `sensor_frame`), not the origin.
+fn readout_window(word: u32) -> (u32, u32) {
+    (word >> 16 & 0x3fff, word & 0x3fff)
+}
 const READOUT_DONE: u32 = 1;
 const READOUT_LINES: u64 = 0x08;
 const READOUT_DESTINATION: u64 = 0x0c;
@@ -339,11 +355,20 @@ impl Control {
     }
     /// Lines of the declared sensor frame into the programmed buffer.
     fn write_frame(&self, cx: &mut Cx<'_>, r: Readout, tile_phase: (u64, u64)) {
+        let line_word = self.word(r.offset + READOUT_LINES);
         let lines = self.readout_lines(r);
         let stride = u64::from(self.word(r.offset + READOUT_STRIDE));
         let destination = u64::from(self.word(r.offset + READOUT_DESTINATION));
         if !(6..=8192).contains(&lines) || !(12..=0x8000).contains(&stride) || stride & 1 != 0 {
-            return cx.fail("Unsupported sensor readout geometry");
+            let window: Vec<String> = (0..16u64)
+                .map(|i| format!("{:08x}", self.word(r.offset + i * 4)))
+                .collect();
+            return cx.fail(&format!(
+                "Unsupported sensor readout geometry: lines {lines} (word {line_word:#x}) \
+                 stride {stride} destination {destination:#x} offset {:#x} window {}",
+                r.offset,
+                window.join(" ")
+            ));
         }
         let width = stride / 2;
         // A caller's host image comes first, then the board's picture, then
@@ -575,6 +600,20 @@ impl Device for Control {
             self.readout_due = None;
             if let Some(tile_phase) = self.sensor_frame {
                 self.write_frame(cx, r, tile_phase);
+            }
+            // The hardware releases the channel's start bit when the readout
+            // completes: X-Pro2 5.11 wait drivers 0xaf0e04/0xaf0e44 test the
+            // sign of channel +0xc0 and poll it busy-to-clear, arming via
+            // +0xdc. Observed on the production card: a started 755-line band
+            // still polled busy ~892k ticks after the start write and the
+            // firmware cancelled it (write +0xc0 = 0, rewrite +0xe0, clear
+            // +0xdc) long before the modeled completion. Clearing the bit at
+            // completion matches the X-T20 wait driver too (0xc35460 family).
+            let busy = self.word(r.offset) & !1;
+            if busy == 0 {
+                self.words.remove(&r.offset);
+            } else {
+                self.words.insert(r.offset, busy);
             }
             self.readout_status |= READOUT_DONE;
             if self.word(r.offset + READOUT_ENABLE) & 1 != 0 {
@@ -880,8 +919,14 @@ mod tests {
         assert_eq!(control.next_deadline(0), Some(10));
         advance(&mut control, &mut h, 9);
         assert_eq!(read(&mut control, &mut h, unit + 0x20), 0);
+        // The channel start bit reads busy while the readout runs; the wait
+        // drivers poll it busy-to-clear.
+        assert_eq!(read(&mut control, &mut h, unit), 1);
         advance(&mut control, &mut h, 10);
         assert_eq!(read(&mut control, &mut h, unit + 0x20), 1);
+        // Completion releases the start bit (the observed cancel-on-timeout
+        // driver no longer fires when the readout has finished).
+        assert_eq!(read(&mut control, &mut h, unit), 0);
         assert_eq!(control.next_deadline(10), None);
         let saved = control.save();
         write(&mut control, &mut h, unit + 0x20, 1);
@@ -1047,6 +1092,66 @@ mod tests {
         assert_eq!(read(&mut control, &mut h, unit + READOUT_STATUS), 1);
         assert_ne!(h.ram[end - 16..end], [0; 16]);
         assert_eq!(h.ram[end..end + 16], [0xa5; 16]);
+    }
+
+    #[test]
+    fn the_readout_line_word_is_a_packed_window_not_a_plain_count() {
+        // X-Pro2 5.11 driver 0xaf1754 programs the readout windows as
+        // (origin << 16) | size with 14-bit fields. The production words
+        // observed on the exact card at channel +0xc0: start +0xc0 = 1,
+        // +0xdc = 1, +0xd4 |= 0x20400, destination +0xcc = 0x64b7c34,
+        // +0xd0 = 0x3000, +0xc4 = 0, +0xc8 = 0x9402f3, +0xe0 = 0x11101.
+        assert_eq!(readout_window(0x9402f3), (148, 755));
+        assert_eq!(readout_window(0x061a_0c00), (1562, 3072));
+        assert_eq!(readout_window(6), (0, 6));
+        let readout = Readout {
+            offset: 0xc0,
+            irq: 98,
+            ticks: 10,
+            frame_period: None,
+        };
+        let framed = || {
+            Control::new(BASE)
+                .unwrap()
+                .with_readout(readout)
+                .unwrap()
+                .with_sensor_frame(SENSOR_PROFILE, (0, 0))
+                .unwrap()
+        };
+        let mut control = framed();
+        let mut h = TestHost::new();
+        let unit = BASE + 0xc0;
+        // A band in the test RAM: 16 lines of 32 samples at 0x1000, starting
+        // at sensor line 4, in the driver's packed word.
+        write(&mut control, &mut h, unit + 0x08, 4 << 16 | 16);
+        write(&mut control, &mut h, unit + 0x0c, 0x1000);
+        write(&mut control, &mut h, unit + 0x10, 64);
+        write(&mut control, &mut h, unit, 1);
+        advance(&mut control, &mut h, 10);
+        assert_eq!(read(&mut control, &mut h, unit + 0x20), 1);
+        // Exactly the decoded 16 lines are DMA-written; nothing past the band
+        // moves. Under the old plain reading the word would have refused the
+        // geometry outright.
+        assert_eq!(h.effects.iter().filter(|e| **e == "dma").count(), 16);
+        assert_eq!(h.ram[0x1000 + 64 * 16], 0);
+        // The production word decodes: 755 lines at the production destination
+        // is refused only for exceeding this host's RAM, not for geometry.
+        let mut control = framed();
+        write(&mut control, &mut h, unit + 0x08, 0x9402f3);
+        write(&mut control, &mut h, unit + 0x0c, 0x64b7c34);
+        write(&mut control, &mut h, unit + 0x10, 0x3000);
+        write(&mut control, &mut h, unit + 0xc4, 0);
+        write(&mut control, &mut h, unit + 0xdc, 1);
+        write(&mut control, &mut h, unit + 0xd4, 0x20400);
+        write(&mut control, &mut h, unit + 0xe0, 0x11101);
+        write(&mut control, &mut h, unit, 1);
+        h.now = 20;
+        let mut cx = h.cx();
+        control.advance(&mut cx);
+        assert_eq!(
+            cx.refusal().as_deref(),
+            Some("Sensor readout buffer outside RAM")
+        );
     }
 
     #[test]

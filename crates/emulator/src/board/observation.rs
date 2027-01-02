@@ -1164,6 +1164,22 @@ impl Board {
     }
 }
 
+impl Board {
+    /// Host-only abort-recorder passthroughs (emulator-cpu-unicorn's
+    /// `aprofile::abort_recorder`): arm an empty capture on the thread that
+    /// runs the guest, disarm, and read the JSON capture. Local diagnostic
+    /// for fetch-fault attribution; observation must stay host-only.
+    pub fn abort_recorder_begin(&self) {
+        fujimod_emulator_cpu_unicorn::aprofile::abort_recorder::begin();
+    }
+    pub fn abort_recorder_stop(&self) {
+        fujimod_emulator_cpu_unicorn::aprofile::abort_recorder::stop();
+    }
+    pub fn abort_recorder_report(&self) -> String {
+        fujimod_emulator_cpu_unicorn::aprofile::abort_recorder::report()
+    }
+}
+
 #[cfg(test)]
 mod recorder_tests {
     use super::PcRecorder;

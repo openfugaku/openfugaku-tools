@@ -58,6 +58,8 @@ pub(crate) fn build(
         xpp_adc,
         xpp_display_outputs,
         xpp_imaging_control,
+        xpp_imaging_readout,
+        xpp_jpeg_encoder,
         xpp_reset_gates,
         mut xpp_sd_hosts,
         xpp_i2c,
@@ -344,12 +346,17 @@ pub(crate) fn build(
         let hole = xpp_frame_sync.as_ref().map(|sync| sync.interrupts);
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .xpp_imaging_control(base, hole)?;
+            .xpp_imaging_control(base, hole, xpp_imaging_readout)?;
     }
     if let Some(sync) = xpp_frame_sync {
         devices
             .get_or_insert_with(devices::Devices::empty)
             .xpp_frame_sync(sync)?;
+    }
+    if let Some((base, irq, run_ticks)) = xpp_jpeg_encoder {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .xpp_jpeg_encoder(base, irq, run_ticks)?;
     }
     let (mut external_lines, boot_resets) = match boot_lines {
         Some((resets, external)) => (Some(external), Some(resets)),

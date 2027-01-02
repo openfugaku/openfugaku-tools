@@ -211,6 +211,14 @@ pub struct Definition {
     /// X-Processor Pro imaging control page base.
     #[serde(default)]
     pub xpp_imaging_control: Option<u64>,
+    /// X-Processor Pro sensor readout unit on the imaging control page:
+    /// channel offset, level interrupt line, readout ticks, and the frame
+    /// period whose next frame begins the readout (None starts on the write).
+    #[serde(default)]
+    pub xpp_imaging_readout: Option<(u64, u32, u64, Option<u64>)>,
+    /// X-Processor Pro JPEG encoder: base, interrupt line and run ticks.
+    #[serde(default)]
+    pub xpp_jpeg_encoder: Option<(u64, u32, u64)>,
     /// X-Processor Pro reset and gate controls base.
     #[serde(default)]
     pub xpp_reset_gates: Option<u64>,

@@ -1973,6 +1973,19 @@ impl Board {
             .map_err(error)?;
         Ok((n.irq, n.undefined, n.data_abort, n.prefetch_abort))
     }
+    /// Host-only abort recorder (local diagnostic): arm an empty capture
+    /// on the thread that runs the guest.
+    fn abort_recorder_begin(&self) -> PyResult<()> {
+        Ok(self.board()?.abort_recorder_begin())
+    }
+    fn abort_recorder_stop(&self) -> PyResult<()> {
+        Ok(self.board()?.abort_recorder_stop())
+    }
+    /// JSON capture: latched faults with pre-entry registers and admitted
+    /// block rings. Empty capture until `abort_recorder_begin`.
+    fn abort_recorder_report(&self) -> PyResult<String> {
+        Ok(self.board()?.abort_recorder_report())
+    }
     fn display_frame_count(&self, output: usize) -> PyResult<u64> {
         self.board()?.display_frame_count(output).map_err(error)
     }

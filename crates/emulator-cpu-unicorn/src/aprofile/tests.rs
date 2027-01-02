@@ -1118,3 +1118,82 @@ fn dc_zva_fault_is_a_restartable_write_from_user_mode() {
     cpu.read_memory(0x1000, &mut bytes).unwrap();
     assert_eq!(u32::from_le_bytes(bytes), 0xd50b7423);
 }
+#[test]
+fn abort_recorder_latches_the_first_fetch_fault_with_the_block_ring() {
+    let raw = crate::test_support::library()
+        .open(Model::CortexA7, 1 << 20)
+        .unwrap();
+    let cpu = Core::new(raw, Memory::default()).unwrap();
+    cpu.map_zeroed(0, 0x8000, 7).unwrap();
+    cpu.write_register(arm::CPSR, &0xd2u64.to_le_bytes())
+        .unwrap();
+    // Identity-map the first 4 MiB (Normal, manager domain) and turn the
+    // MMU on, like `alignment_tests::translation_on`.
+    let cp = |crn: u32, crm: u32| arm::Coprocessor {
+        cp: 15,
+        crn,
+        crm,
+        opc1: 0,
+        opc2: 0,
+        secure: 1,
+        wide: false,
+    };
+    for index in 0..4u32 {
+        let section = index << 20 | 0x0c0e;
+        cpu.write_memory(0x4000 + u64::from(index) * 4, &section.to_le_bytes())
+            .unwrap();
+    }
+    cpu.coprocessor(cp(2, 0), Some(0x4000)).unwrap(); // TTBR0.
+    cpu.coprocessor(cp(3, 0), Some(0xffff_ffff)).unwrap(); // DACR: manager.
+    let sctlr = cpu.coprocessor(cp(1, 0), None).unwrap();
+    cpu.coprocessor(cp(1, 0), Some(sctlr | 1)).unwrap(); // MMU on.
+    // mov r0, #1; ldr pc, [pc, #-4]; .word 0x00f0_0000 (no translation:
+    // an architectural prefetch abort at 15 MiB, outside the identity map).
+    code(&cpu, &[0xe3a00001, 0xe51ff004, 0x00f0_0000]);
+    super::abort_recorder::begin();
+    let result = cpu.run(Run {
+        begin: 0x1000,
+        until: None,
+        instructions: Some(16),
+        watchdog_us: 0,
+    });
+    assert!(
+        matches!(result, Ok(Exit::Stopped) | Err(_)),
+        "the abort must end the run: {result:?}"
+    );
+    let report = super::abort_recorder::report();
+    let capture: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let faults = capture["faults"].as_array().unwrap();
+    assert_eq!(faults.len(), 1, "{report}");
+    assert_eq!(faults[0]["kind"], "prefetch");
+    assert_eq!(faults[0]["failed_pc"], "0xf00000");
+    assert_eq!(faults[0]["cpsr_at_entry"], "0xd2");
+    assert_eq!(faults[0]["lr_at_entry"], "0x0");
+    let gprs = faults[0]["r_at_entry"].as_array().unwrap();
+    assert_eq!(gprs.first().unwrap(), "0x1", "mov r0, #1 ran: {report}");
+    // The admitted span that reached the bad fetch comes from the
+    // instruction-accounting ring; the observer block ring only fills when
+    // the engine installs block observers.
+    let spans = faults[0]["spans"].as_array().unwrap();
+    assert!(
+        spans.iter().any(|s| s["address"] == "0x1000"),
+        "{report}"
+    );
+    let blocks = faults[0]["blocks"].as_array().unwrap();
+    assert!(
+        blocks.is_empty() || blocks.contains(&serde_json::json!("0x1000")),
+        "{report}"
+    );
+    super::abort_recorder::stop();
+    // Disarmed: the same fault again latches nothing and the report stays.
+    let _ = cpu.run(Run {
+        begin: 0x1000,
+        until: None,
+        instructions: Some(16),
+        watchdog_us: 0,
+    });
+    let after: serde_json::Value =
+        serde_json::from_str(&super::abort_recorder::report()).unwrap();
+    assert_eq!(after["armed"], false);
+    assert_eq!(after["faults"].as_array().unwrap().len(), 1);
+}
