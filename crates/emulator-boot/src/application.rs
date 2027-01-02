@@ -2050,13 +2050,13 @@ mod tests {
                 .unwrap()
                 .mounted
         };
-        for id in ["xt3-511", "xe4-201"] {
+        for id in ["xt3-511", "xe4-201", "xt30-201"] {
             assert!(!mounted(json!({"configurationId":id,"lensMounted":false})));
             assert!(mounted(json!({"configurationId":id})));
             assert!(mounted(json!({"configurationId":id,"lensMounted":true})));
         }
         assert!(
-            request(json!({"configurationId":"xt30-201", "lensMounted":false}))
+            request(json!({"configurationId":"x100f-212", "lensMounted":false}))
                 .err()
                 .unwrap()
                 .contains("no selectable application lens mount")
