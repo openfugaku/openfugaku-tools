@@ -562,6 +562,16 @@ The loader copies the installed header and setup from serial NOR, checks them, r
 checked word edits. A different installed firmware, a missing or damaged `FUJIMOD.BIN` or any
 unexpected word leaves a stock start. The command does not write `FUJIMOD.BIN`.
 
+Where stage 3 comes from depends on the loader:
+
+| Loader                                     | Loader files                    | Stage 3                                   |
+| ------------------------------------------ | ------------------------------- | ----------------------------------------- |
+| One file, the X-E5's too (`sd-boot-v2`)    | `marble_init.bin`               | `FUJIMOD.BIN` in the SD card's root       |
+| Two stages (`sd-boot-v2-two-stage`, below) | `marble_init.bin`, `FM_XP5.BIN` | The release store, with a count of starts |
+
+All of them read FAT32 and exFAT. A single-file loader does not look at a release store, and the two
+stages do not look at `FUJIMOD.BIN`.
+
 The compiled loader is `assets/sd-boot-v2-xp5-loader.generated.bin`; its `.json` companion gives the
 offsets the packager binds. The loader starts on the page the recipe's `extension_alignment` gives.
 A recipe whose `card_loader` is `xe5` gets `assets/sd-boot-v2-xp5-xe5-loader.generated.bin`, the

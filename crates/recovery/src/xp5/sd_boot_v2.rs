@@ -278,6 +278,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_single_file_loaders_read_no_release_store() {
+        let holds = |image: &[u8], text: &str| {
+            image
+                .windows(text.len())
+                .any(|bytes| bytes == text.as_bytes())
+        };
+        let store = ["/boot/fujimod.bin", "FUJIMOD/SYSTEM", "A.JSN", "B.JSN"];
+        for loader in [CardLoader::Standard, CardLoader::Xe5] {
+            let image = asset(loader).unwrap().image;
+            assert!(holds(image, "FUJIMOD.BIN"));
+            assert!(!store.iter().any(|path| holds(image, path)));
+        }
+        let stage2 = include_bytes!("../../assets/sd-boot-v2-xp5-stage2.generated.bin");
+        assert!(!holds(stage2, "FUJIMOD.BIN"));
+        for path in store {
+            assert!(holds(stage2, path), "{path}");
+        }
+    }
+
+    #[test]
     fn a_card_loader_without_a_v2_build_is_refused() {
         let error = match asset(CardLoader::Xm5) {
             Ok(_) => panic!("the xm5 card loader has no SD boot v2 build"),
