@@ -1,9 +1,11 @@
 import type { PhysicalControls } from 'fujimod';
 import x70 from '../../../../catalog/bodies/x70/controls.json';
+import xm5 from '../../../../catalog/bodies/xm5/controls.json';
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { beforeAll, afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import { ControlSession, Controls } from './controls';
+import { defaultLayout } from './default-layout';
 import { LayoutEditor } from './layout-editor';
 import { LayoutInspector } from './LayoutInspector';
 import type { Engine } from '../engine/api';
@@ -414,6 +416,62 @@ describe('holding a relative dial down', () => {
     expect(menu('front_command_dial')).toBe(false);
     expect(menu('control_ring')).toBe(true);
   });
+});
+
+test('X-M5 film dial traverses stock positions and synchronizes guest state', () => {
+  const physical = xm5 as PhysicalControls;
+  const expected = [
+    'PROVIA/STANDARD',
+    'Velvia/VIVID',
+    'ASTIA/SOFT',
+    'CLASSIC CHROME',
+    'REALA ACE',
+    'CLASSIC Neg.',
+    'NOSTALGIC Neg.',
+    'ACROS',
+    'FS1',
+    'FS2',
+    'FS3',
+    'C',
+  ];
+  const positions = physical.controls.film_simulation_dial!.positions!;
+  expect(positions.map((p) => p.id)).toEqual(expected);
+  const input: ControlInput = {
+    id: 'film_simulation_dial',
+    label: 'Film simulation dial',
+    kind: 'dial',
+    supported: true,
+    positions: positions.map(({ id, label }) => ({ id, label: label ?? id })),
+    initial: expected[0]!,
+  };
+  const { host, engine, session } = mount(
+    [input],
+    defaultLayout([input], physical),
+    undefined,
+    physical,
+  );
+  const dial = host.querySelector('[role="slider"][data-id="film_simulation_dial"]')!;
+  expect(dial).not.toBeNull();
+  const press = (key: string) => {
+    dial.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    flush();
+  };
+  expect(dial.getAttribute('aria-valuetext')).toBe(expected[0]);
+  expect(dial.getAttribute('aria-valuenow')).toBe('0');
+  expect(dial.getAttribute('aria-valuemax')).toBe(String(expected.length - 1));
+  for (let index = 1; index < expected.length; index++) {
+    press('ArrowRight');
+    expect(dial.getAttribute('aria-valuetext')).toBe(expected[index]);
+    expect(dial.getAttribute('aria-valuenow')).toBe(String(index));
+  }
+  expect(engine.setPosition.mock.calls).toEqual(
+    expected.slice(1).map((value) => ['film_simulation_dial', value]),
+  );
+  session.synchronize({ film_simulation_dial: 'CLASSIC CHROME' });
+  flush();
+  expect(dial.getAttribute('aria-valuetext')).toBe('CLASSIC CHROME');
+  expect(dial.getAttribute('aria-valuenow')).toBe('3');
+  expect(engine.setPosition.mock.calls).toHaveLength(expected.length - 1);
 });
 
 test('a mounted empty panel reacts to the guest input inventory arriving later', () => {
