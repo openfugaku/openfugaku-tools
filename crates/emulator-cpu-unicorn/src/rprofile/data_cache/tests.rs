@@ -75,6 +75,7 @@ const TIMING: Timing = Timing {
     fill_cycles: 50,
     write_back_cycles: 20,
     preload_fills: 0,
+    maintenance_cycles: 0,
 };
 const CACHE_BYTES: u64 = 16 << 10;
 
@@ -214,6 +215,23 @@ fn a_clean_writes_back_and_an_invalidate_discards() {
 }
 
 #[test]
+fn maintenance_is_charged_by_the_instruction_not_by_the_lines_held() {
+    let lines = std::sync::Arc::new(Lines::new(GEOMETRY).unwrap());
+    let timing = Timing {
+        maintenance_cycles: 17,
+        ..TIMING
+    };
+    let mut cache = Cache::new(0, lines, Vec::new(), Some(timing)).unwrap();
+    for _ in 0..1000 {
+        cache.charge_line_maintenance();
+    }
+    assert_eq!(cache.pending(), 17_000);
+    let profile = cache.profile();
+    assert_eq!((profile.maintenance, profile.stall_entries), (1000, 17_000));
+    assert_eq!((profile.fills, profile.write_backs), (0, 0));
+}
+
+#[test]
 fn execution_takes_owed_entries_up_to_its_limit() {
     let mut cache = timed(Vec::new());
     walk(&mut cache, false, 0, 96);
@@ -272,6 +290,7 @@ const PRELOADING: Timing = Timing {
     fill_cycles: 50,
     write_back_cycles: 0,
     preload_fills: 2,
+    maintenance_cycles: 0,
 };
 
 fn preloading() -> Cache {

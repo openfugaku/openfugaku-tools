@@ -40,6 +40,11 @@
 //! through the port one at a time, so preloads cannot hide more misses than
 //! memory bandwidth allows, and a demand miss queues behind the preloads ahead
 //! of it. Time is the processor's virtual time in instruction entries.
+//!
+//! A clean or invalidate by address costs its own cycles on every line it
+//! names, held or not: the processor looks each one up and drains its store
+//! buffer. A program that cleans a buffer much larger than the cache pays for
+//! every line of the buffer, not for the few lines the cache still holds.
 use fujimod_emulator_cpu::armv7r::{Region, matching_region};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
@@ -112,6 +117,12 @@ pub struct Timing {
     /// nothing, as when the processor treats PLD as a no-op.
     #[serde(default)]
     pub preload_fills: u32,
+    /// A clean, an invalidate or both by address, for each instruction and
+    /// beyond its own entry, whether or not the cache holds the line. A dirty
+    /// line it cleans costs `write_back_cycles` as well. Maintenance by set
+    /// and way and of the whole cache is not charged: no measurement covers it.
+    #[serde(default)]
+    pub maintenance_cycles: u32,
 }
 impl Options {
     pub fn geometry(&self) -> Geometry {
@@ -360,6 +371,7 @@ struct Profile {
     fills: u64,
     write_backs: u64,
     preloads: u64,
+    maintenance: u64,
     stall: u64,
     /// Fills and write-backs by granule.
     granules: BTreeMap<u32, (u64, u64)>,
@@ -483,6 +495,14 @@ impl Cache {
     fn write_back_cycles(&self) -> u64 {
         self.timing.map_or(0, |t| u64::from(t.write_back_cycles))
     }
+    /// Count one maintenance instruction by address and charge its cycles.
+    pub fn charge_line_maintenance(&mut self) {
+        let Some(timing) = self.timing else {
+            return;
+        };
+        self.profile.maintenance += 1;
+        self.stall(u64::from(timing.maintenance_cycles));
+    }
     /// Whether a fill may still be in flight, so the next access needs the
     /// processor's current time from [`Cache::observe_time`].
     pub fn needs_time(&self) -> bool {
@@ -520,6 +540,7 @@ impl Cache {
             fills: p.fills,
             write_backs: p.write_backs,
             preloads: p.preloads,
+            maintenance: p.maintenance,
             stall_entries: p.stall,
             granule_bytes: 1 << GRANULE_SHIFT,
             granules: p

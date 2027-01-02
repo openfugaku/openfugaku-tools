@@ -91,7 +91,9 @@ impl Execution {
             Operation::Line { clean, invalidate } => {
                 // Lines exist only at cacheable addresses; maintenance
                 // through an uncached alias reaches no line.
+                // The instruction takes its time either way.
                 let address = value()?;
+                cache().charge_line_maintenance();
                 match self.cache_policy(address as u64)? {
                     Some((physical, policy)) if policy != Policy::NonCacheable => cache()
                         .maintain_line(physical, clean, invalidate)

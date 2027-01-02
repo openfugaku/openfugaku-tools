@@ -877,6 +877,11 @@ pub struct DataCacheTiming {
     /// memory port in turn. Zero, the default, treats PLD as a no-op.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub preload_fills: u32,
+    /// Cycles a clean, an invalidate or both by address costs beyond its own
+    /// instruction, whether or not the cache holds the line. Zero, the
+    /// default, charges nothing.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub maintenance_cycles: u32,
 }
 
 fn is_zero_u32(value: &u32) -> bool {
