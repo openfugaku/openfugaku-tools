@@ -265,6 +265,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "camera": None,
             "access_point": None,
             "phone": None,
+            "card_timing": None,
             "capability_reply": None,
             "data_cache_checked": [(0x39_0000, 0x60_0000)],
             "camera_settings": {},

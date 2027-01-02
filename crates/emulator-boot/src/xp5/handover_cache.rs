@@ -323,6 +323,14 @@ pub(crate) fn identity(
     for (slot, card) in &request.cards {
         part(b"card");
         part(&[*slot, card.present as u8, card.write_protected as u8]);
+        if let Some(timing) = &card.timing {
+            part(b"card-timing");
+            part(&serde_json::to_vec(timing).map_err(|error| error.to_string())?);
+        }
+        if !card.data_faults.is_empty() {
+            part(b"card-data-faults");
+            part(&serde_json::to_vec(&card.data_faults).map_err(|error| error.to_string())?);
+        }
         if let Some(image) = &card.image {
             part(b"card-image");
             part(&hash_file(image)?);

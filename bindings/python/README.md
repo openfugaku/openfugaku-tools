@@ -140,7 +140,8 @@ declares that slot. A card is a mapping of `present` (default true),
 `write_protected` (default false) and one of `files` (a mapping from the path
 on the card to `{"source": path}` or `{"bytes": data}`), `directory` or
 `image`, plus the rare `layout`, `transfer_ticks` and `initialization_fault`
-of an EXR II card. An omitted `sd_card` is one blank card; the two card boots
+of an EXR II card, and the `timing` and `data_faults` of an X-Processor 5 card
+([examples](../../examples/sd-card-timing/README.md)). An omitted `sd_card` is one blank card; the two card boots
 run FujiMod from its files, or from the release card downloaded into the
 state directory when it names none. `settings` names camera settings such as
 `{"language": "en", "setup": "done"}`, written through the firmware's settings

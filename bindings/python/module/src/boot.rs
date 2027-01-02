@@ -58,6 +58,9 @@ impl Boot for CatalogBoot {
                 .ok_or("configuration has no execution policy")?
                 .instructions_per_tick = rate;
         }
+        if inputs.card_timing.is_some() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
+            return Err("card_timing requires an XP5 run configuration".into());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if matches!(resolved.reference.soc.id.as_str(), "xp4" | "xpp") {
             if inputs.boot_rom.is_some()
@@ -122,6 +125,12 @@ impl Boot for CatalogBoot {
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
             }
+            let card_timing = inputs
+                .card_timing
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|error| format!("card_timing: {error}"))?;
             if !inputs.data_cache_checked.is_empty() {
                 return Err("data-cache checks apply only to EXR II runs".into());
             }
@@ -132,17 +141,20 @@ impl Boot for CatalogBoot {
                     manifest: inputs.manifest,
                     boot_rom: inputs.boot_rom.map(Into::into),
                     cards: [
-                        (1, inputs.card_image, inputs.card_files),
-                        (2, inputs.second_card_image, inputs.second_card_files),
+                        (1, inputs.card_image, inputs.card_files, card_timing),
+                        (2, inputs.second_card_image, inputs.second_card_files, None),
                     ]
                     .into_iter()
-                    .filter(|(_, image, files)| image.is_some() || !files.is_empty())
-                    .map(|(slot, image, files)| {
+                    .filter(|(_, image, files, timing)| {
+                        image.is_some() || !files.is_empty() || timing.is_some()
+                    })
+                    .map(|(slot, image, files, timing)| {
                         (
                             slot,
                             boot::media::CardInsert {
                                 image,
                                 files: card_files(files),
+                                timing,
                                 ..Default::default()
                             },
                         )

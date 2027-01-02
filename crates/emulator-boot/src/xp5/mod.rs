@@ -204,6 +204,9 @@ pub(super) fn open_startup(
     if let Some(directory) = &run_directory {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     }
+    if let Some(fujimod_catalog_configuration::RunInputs::Xp5(inputs)) = &configuration.inputs {
+        loader_card::set_behavior(&mut state, &cards, inputs.ticks_per_second)?;
+    }
     let mut loader = if matches!(start, RunStart::Setup | RunStart::Loader) {
         loader_card::insert_media(&mut state, &cards)?
     } else {
@@ -332,7 +335,8 @@ pub(super) fn open_startup(
             rom
         };
         let cold_firmware = firmware.clone();
-        let cold_state = state.clone();
+        let mut cold_state = state.clone();
+        loader_card::clear_data_faults(&mut cold_state);
         let cold_binding = binding.clone();
         let (builder, latest) =
             fujimod_emulator_xp5_board::power_cycle::cold_boot(Box::new(move |rail, epoch| {

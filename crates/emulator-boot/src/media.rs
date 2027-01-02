@@ -1,4 +1,5 @@
 //! Explicit SD card media for native emulator sessions.
+use fujimod_catalog_run_inputs::camera::{CardDataFault, CardTiming};
 use fujimod_emulator_devices::parts::sd_card::{Card, Options, SECTOR};
 use fujimod_emulator_session::Session;
 use std::{
@@ -94,6 +95,11 @@ pub struct CardInsert {
     pub image: Option<PathBuf>,
     /// Files by their path on the card.
     pub files: Vec<(String, CardFile)>,
+    /// How long the card takes, in place of the host's fixed transfer time.
+    /// Only an XP5 start takes it, and `data_faults`.
+    pub timing: Option<CardTiming>,
+    /// Transfers that fail, declared from power-on.
+    pub data_faults: Vec<CardDataFault>,
 }
 
 impl Default for CardInsert {
@@ -103,6 +109,8 @@ impl Default for CardInsert {
             write_protected: false,
             image: None,
             files: Vec::new(),
+            timing: None,
+            data_faults: Vec::new(),
         }
     }
 }

@@ -1,0 +1,12 @@
+{
+  "seed": 1,
+  "command_us": [2, 10],
+  "read_access_us": [50, 200],
+  "read_block_us": [2, 4],
+  "write_block_us": [3, 5],
+  "write_busy_us": [50, 400],
+  "write_stall_permille": 50,
+  "write_stall_us": [100000, 500000],
+  "gc_permille": 20,
+  "gc_us": [200000, 1000000]
+}

@@ -33,6 +33,8 @@ pub struct Inputs {
     pub access_point: Option<String>,
     /// A virtual phone that joins the camera's access point, as JSON text.
     pub phone: Option<String>,
+    /// How long the card in SD slot 1 takes, as JSON text; an XP5 run only.
+    pub card_timing: Option<String>,
     /// Explicit 20-byte MT5931 capability fixture.
     pub capability_reply: Option<Vec<u8>>,
     /// Physical `(begin, end)` RAM ranges the processors' data-cache models check; an EXR II run only.

@@ -20,6 +20,83 @@
         }
       ]
     },
+    "CardDataDirection": {
+      "description": "The direction of a multi-block transfer.",
+      "enum": [
+        "read",
+        "write"
+      ],
+      "type": "string"
+    },
+    "CardDataFault": {
+      "additionalProperties": false,
+      "description": "Multi-block transfers of the card that fail.",
+      "properties": {
+        "after_sectors": {
+          "default": 0,
+          "description": "Sectors after `sector` that still transfer before the failure.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "after_transfers": {
+          "default": 0,
+          "description": "Matching transfers that still complete before the first failure.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "direction": {
+          "$ref": "#/$defs/CardDataDirection"
+        },
+        "kind": {
+          "$ref": "#/$defs/CardDataFaultKind",
+          "default": "crc_error",
+          "description": "Omitted, `crc_error`."
+        },
+        "occurrences": {
+          "default": 1,
+          "description": "Matching transfers that fail, firmware retries included. Omitted, 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sector": {
+          "default": null,
+          "description": "Sector whose transfer fails. Omitted, each transfer's first sector.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "direction"
+      ],
+      "type": "object"
+    },
+    "CardDataFaultKind": {
+      "description": "How a transfer declared in [`CardDataFault`] fails. The firmware's own\ndriver does the recovery.",
+      "oneOf": [
+        {
+          "const": "crc_error",
+          "description": "The host reports a data CRC error at the failing sector.",
+          "type": "string"
+        },
+        {
+          "const": "no_answer",
+          "description": "The card answers the command and goes silent at the failing sector:\nno further data, no transfer complete and no error.",
+          "type": "string"
+        },
+        {
+          "const": "lost_completion",
+          "description": "All the data moves, and then the transfer complete never comes.",
+          "type": "string"
+        }
+      ]
+    },
     "CardFile": {
       "anyOf": [
         {
@@ -132,6 +209,126 @@
       ],
       "type": "object"
     },
+    "CardTiming": {
+      "additionalProperties": false,
+      "description": "The time a modeled SD card takes. Every pair is an inclusive range in\nguest microseconds, drawn uniformly from the seeded random stream; a pair\nof equal values is a fixed time, and no value may exceed ten seconds.",
+      "properties": {
+        "command_us": {
+          "description": "From a command to its response.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "gc_permille": {
+          "default": 0,
+          "description": "Writes in a thousand after which the card collects garbage.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gc_us": {
+          "default": [
+            0,
+            0
+          ],
+          "description": "Garbage collection time, which the next data transfer waits out.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "read_access_us": {
+          "description": "From a read command's response to its first block.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "read_block_us": {
+          "description": "Each 512-byte block of a read: 4 is 128 MB/s.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "seed": {
+          "description": "Selects the random stream: one seed gives one sequence of times.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "write_block_us": {
+          "description": "Each 512-byte block of a write.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "write_busy_us": {
+          "description": "Programming after a write's last block, before transfer complete.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "write_stall_permille": {
+          "default": 0,
+          "description": "Writes in a thousand that end in a stall instead.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "write_stall_us": {
+          "default": [
+            0,
+            0
+          ],
+          "description": "Programming time of a stalled write.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "seed",
+        "command_us",
+        "read_access_us",
+        "read_block_us",
+        "write_block_us",
+        "write_busy_us"
+      ],
+      "type": "object"
+    },
     "DataCacheRange": {
       "additionalProperties": false,
       "description": "A physical RAM range: `size` bytes from `address`.",
@@ -233,6 +430,13 @@
       "additionalProperties": false,
       "description": "A card in one of the body's storage slots.",
       "properties": {
+        "data_faults": {
+          "description": "Transfers that fail, declared from power-on. X-Processor 5 only.",
+          "items": {
+            "$ref": "#/$defs/CardDataFault"
+          },
+          "type": "array"
+        },
         "directory": {
           "description": "Host path of a folder whose tree becomes the card's files.",
           "type": [
@@ -283,6 +487,17 @@
           "default": true,
           "description": "Whether the card is in the slot at power-on. Omitted, true.",
           "type": "boolean"
+        },
+        "timing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardTiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long the card takes to answer, read, write and program. Omitted,\nevery command completes after the host's fixed transfer time, which is\nfar faster than a real card. X-Processor 5 only."
         },
         "transfer_ticks": {
           "description": "Guest ticks the modeled host charges for each data transfer.",

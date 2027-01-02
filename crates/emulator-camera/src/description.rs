@@ -227,6 +227,8 @@ pub fn card_from(card: &StorageCard, base: &Path, slot: &str) -> Result<Card, St
             .map(serde_json::to_value)
             .transpose()
             .map_err(|error| format!("{slot} initialization_fault: {error}"))?,
+        timing: card.timing.clone(),
+        data_faults: card.data_faults.clone(),
     })
 }
 

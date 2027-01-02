@@ -263,6 +263,85 @@ fn cards_are_accepted_by_the_slots_a_body_declares() {
     plan(&library, &request).expect("X-T5 has a second SD slot");
 }
 
+/// A camera description of `body` whose first SD card has these extra fields.
+fn described_card(body: &str, card: serde_json::Value) -> Result<Request, String> {
+    let camera = serde_json::from_value(serde_json::json!({ "body": body, "sd_card": card }))
+        .map_err(|error| error.to_string())?;
+    fujimod_emulator_camera::description::request(&camera, std::path::Path::new("."))
+}
+
+fn slow_card() -> serde_json::Value {
+    serde_json::json!({
+        "timing": {
+            "seed": 3,
+            "command_us": [20, 60],
+            "read_access_us": [200, 900],
+            "read_block_us": [12, 14],
+            "write_block_us": [48, 52],
+            "write_busy_us": [500, 4000],
+        },
+        "data_faults": [{"kind": "no_answer", "direction": "write", "after_transfers": 4}],
+    })
+}
+
+#[test]
+fn an_x_processor_5_sd_card_takes_a_timing_and_declared_faults() {
+    let library = Library::without_directory().expect("bundled catalog");
+    let request = described_card("xe5", slow_card()).unwrap();
+    plan(&library, &request).expect("the X-E5's card takes a timing");
+    let card = request.cards.sd_card.as_ref().unwrap();
+    let timing = serde_json::to_value(&card.timing).unwrap();
+    assert_eq!(timing["write_block_us"], serde_json::json!([48, 52]));
+    assert_eq!(timing["gc_permille"], 0);
+    assert_eq!(
+        serde_json::to_value(&card.data_faults).unwrap(),
+        serde_json::json!([{
+            "kind": "no_answer", "direction": "write", "sector": null,
+            "after_sectors": 0, "occurrences": 1, "after_transfers": 4,
+        }])
+    );
+    // Without the fields the card answers as it always did.
+    let plain = described_card("xe5", serde_json::json!({})).unwrap();
+    let card = plain.cards.sd_card.as_ref().unwrap();
+    assert!(card.timing.is_none() && card.data_faults.is_empty());
+}
+
+#[test]
+fn the_example_card_timings_describe_an_x_processor_5_card() {
+    let library = Library::without_directory().expect("bundled catalog");
+    for text in [
+        include_str!("../../../../examples/sd-card-timing/normal.json"),
+        include_str!("../../../../examples/sd-card-timing/slow.json"),
+        include_str!("../../../../examples/sd-card-timing/stalling.json"),
+    ] {
+        let timing: serde_json::Value = serde_json::from_str(text).unwrap();
+        let request = described_card("xe5", serde_json::json!({ "timing": timing })).unwrap();
+        plan(&library, &request).unwrap();
+    }
+}
+
+#[test]
+fn a_card_timing_or_fault_is_refused_where_it_would_do_nothing() {
+    let library = Library::without_directory().expect("bundled catalog");
+    for (body, processor) in [("x70", "EXR II"), ("xt4", "X-Processor 4")] {
+        for field in ["timing", "data_faults"] {
+            let mut card = serde_json::json!({});
+            card[field] = slow_card()[field].clone();
+            let request = described_card(body, card).unwrap();
+            let refusal = plan(&library, &request).err().unwrap().detail;
+            assert!(
+                refusal.contains("X-Processor 5 only") && refusal.contains(processor),
+                "{refusal}"
+            );
+        }
+    }
+    let mut absent = slow_card();
+    absent["present"] = false.into();
+    let request = described_card("xe5", absent).unwrap();
+    let refusal = plan(&library, &request).err().unwrap().detail;
+    assert!(refusal.contains("absent"), "{refusal}");
+}
+
 #[test]
 fn a_lens_part_is_accepted_where_the_start_fits_it() {
     let library = Library::without_directory().expect("bundled catalog");

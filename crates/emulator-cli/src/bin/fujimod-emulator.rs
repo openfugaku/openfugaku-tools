@@ -742,6 +742,8 @@ impl Boot {
             write_protected: card.write_protected,
             image,
             files,
+            timing: card.timing.clone(),
+            data_faults: card.data_faults.clone(),
         }
     }
 

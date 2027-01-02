@@ -80,6 +80,70 @@ pub(super) fn insert_media(
     Ok(media)
 }
 
+/// Set each card's timing and declared data faults on its slot's UHS-I host,
+/// whichever way the run starts. They become part of the boot wiring, so a
+/// snapshot of a run with another card timing is refused.
+pub(super) fn set_behavior(
+    state: &mut BootState,
+    cards: &BTreeMap<u8, crate::media::CardInsert>,
+    ticks_per_second: u64,
+) -> Result<(), String> {
+    for (index, slot) in [(1, SLOT), (2, SLOT_2)] {
+        let Some(card) = cards
+            .get(&index)
+            .filter(|card| card.timing.is_some() || !card.data_faults.is_empty())
+        else {
+            continue;
+        };
+        if !card.present {
+            return Err(format!(
+                "SD slot {index} is empty: it has no card timing or data faults"
+            ));
+        }
+        let controller = controller(state, slot)
+            .ok_or_else(|| format!("the boot manifest declares no SD host at {slot:#x}"))?;
+        let toml = |error: toml::ser::Error| format!("SD slot {index} card options: {error}");
+        if let Some(timing) = &card.timing {
+            if !ticks_per_second.is_multiple_of(1_000_000) {
+                return Err("SD card timing needs a whole number of ticks per microsecond".into());
+            }
+            let mut latency = toml::Table::try_from(timing).map_err(toml)?;
+            latency.insert(
+                "ticks_per_us".into(),
+                toml::Value::Integer((ticks_per_second / 1_000_000) as i64),
+            );
+            controller.insert("latency".into(), toml::Value::Table(latency));
+        }
+        if !card.data_faults.is_empty() {
+            let faults = toml::Value::try_from(&card.data_faults).map_err(toml)?;
+            controller.insert("data_faults".into(), faults);
+        }
+    }
+    Ok(())
+}
+
+/// Faults declared from power-on belong to the first power-on only: a camera
+/// that restarts by itself starts without them, as without the ones a host
+/// declared while it ran.
+pub(super) fn clear_data_faults(state: &mut BootState) {
+    for slot in [SLOT, SLOT_2] {
+        if let Some(controller) = controller(state, slot) {
+            controller.remove("data_faults");
+        }
+    }
+}
+
+/// The controller options of a slot's UHS-I host.
+fn controller(state: &mut BootState, slot: u64) -> Option<&mut toml::Table> {
+    state
+        .device
+        .iter_mut()
+        .find(|window| window.base == slot && window.kind == "sdhci")?
+        .options
+        .get_mut("controller")?
+        .as_table_mut()
+}
+
 impl LoaderCard {
     /// The card a host puts in `slot`: none when it is absent, an empty in-memory card when it
     /// names no image or files, else the image or files it names.
@@ -278,6 +342,53 @@ label = "NO NAME"
 "#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_card_timing_and_its_faults_reach_the_x_e5_slot_host() {
+        let resolved =
+            fujimod_catalog_resolution::ResolvedConfiguration::bundled("xe5-112").unwrap();
+        let stock = BootState::for_firmware("xe5-112", None)
+            .unwrap()
+            .with_catalog_windows(&resolved)
+            .unwrap();
+        let mut card = crate::media::CardInsert::default();
+        let cards = |card: &crate::media::CardInsert| [(1, card.clone())].into();
+        // A card without the options leaves the boot wiring as it was.
+        let mut plain = stock.clone();
+        set_behavior(&mut plain, &cards(&card), 1_000_000_000).unwrap();
+        let wiring = |state: &BootState| serde_json::to_vec(state).unwrap();
+        assert_eq!(wiring(&plain), wiring(&stock));
+
+        card.timing = serde_json::from_value(serde_json::json!({
+            "seed": 3, "command_us": [20, 60], "read_access_us": [200, 900],
+            "read_block_us": [12, 14], "write_block_us": [48, 52], "write_busy_us": [500, 4000],
+        }))
+        .unwrap();
+        card.data_faults = serde_json::from_value(serde_json::json!([
+            {"kind": "lost_completion", "direction": "write"}
+        ]))
+        .unwrap();
+        let mut slow = stock.clone();
+        set_behavior(&mut slow, &cards(&card), 1_000_000_000).unwrap();
+        let options = controller(&mut slow, SLOT).unwrap();
+        assert_eq!(options["latency"]["ticks_per_us"].as_integer(), Some(1000));
+        assert_eq!(
+            options["latency"]["write_block_us"][1].as_integer(),
+            Some(52)
+        );
+        assert_eq!(
+            options["data_faults"][0]["kind"].as_str(),
+            Some("lost_completion")
+        );
+        // The other slot keeps its stock host, and a restart drops the faults alone.
+        assert!(controller(&mut slow, SLOT_2).is_none_or(|host| !host.contains_key("latency")));
+        clear_data_faults(&mut slow);
+        let options = controller(&mut slow, SLOT).unwrap();
+        assert!(!options.contains_key("data_faults") && options.contains_key("latency"));
+
+        card.present = false;
+        assert!(set_behavior(&mut stock.clone(), &cards(&card), 1_000_000_000).is_err());
     }
 
     #[test]
