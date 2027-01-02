@@ -161,6 +161,7 @@ mod tests {
             PeerOptions {
                 columns: 16,
                 rows: 1,
+                address_bits: 9,
                 one_is_white: true,
                 initial_high: false,
             },
@@ -324,6 +325,7 @@ mod tests {
             PeerOptions {
                 columns: 240,
                 rows: 320,
+                address_bits: 9,
                 one_is_white: true,
                 initial_high: false,
             },

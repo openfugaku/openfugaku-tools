@@ -8,6 +8,54 @@
     "board": {
       "block_overrides": [
         {
+          "block_id": "capture0",
+          "device": {
+            "model": "input_capture",
+            "channels": 5,
+            "transmit_requests": [
+              {
+                "channel": 1,
+                "request": 31
+              },
+              {
+                "channel": 2,
+                "request": 32
+              }
+            ],
+            "panel": {
+              "channel": 1,
+              "bit_period_ns": 1000,
+              "selected_at_reset": true,
+              "columns": 128,
+              "rows": 128,
+              "address_bits": 8,
+              "one_is_white": true,
+              "initial_high": false,
+              "payload_opcodes": [
+                30913,
+                30929
+              ],
+              "control_opcodes": [
+                0,
+                4,
+                7,
+                24582,
+                24590,
+                24705
+              ],
+              "segment_interrupt": 150,
+              "pacing": {
+                "line": 108,
+                "port": 11,
+                "pin": 3,
+                "function": 3,
+                "period_ns": 16666667
+              }
+            },
+            "basis": "The top LCD, a 128 x 128 monochrome memory LCD. Firmware 7.30 sends each picture as two DMA lists of 584 words, 64 rows each, to capture channel 1 (transmit 0xff928024) on DMA request 31: the flush at 0x173b2fc takes device row 6 of the table at 0x1c11a88, which names channel 1, and 0x16ccb28 turns that into the register. A row is a 0x78c1 word with the write bit and the reversed eight-bit, one-based row number, then eight 0x78c1 pixel words; a 0x78d1 zero word ends the list. The other opcodes are capture control words with no panel effect. A set bit reads white. Channel 2 on request 32 is the shared block's stabilizer stream. The word 0x0007 that closes each list sets status bit 0 of the channel (0xff92802c) and holds INTID 150, entry 0x52 of the interrupt table at 0x1c09f98; the handler at 0x16cb484 writes the bit back and posts the flush's completion event, and the DMA channel itself has no completion callback. Before each list the flush puts pad 11.3 in function 3, its external interrupt input, and waits for a rising edge on INTID 108 (entry 0xc4, handler 0x173b6e8); after the last list it drives the pad low. What drives that edge is not identified. Its period is a session input: a real X-H2S showed a flushed picture within 0.8 s, which bounds it below 0.4 s. The bit period and the selection at reset are session inputs too, not measurements."
+          }
+        },
+        {
           "block_id": "display1",
           "device": {
             "model": "display",

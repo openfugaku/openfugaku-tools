@@ -221,6 +221,7 @@ pub fn register_all(
         serials.push(bus.register(w.base, w.size, device)?);
     }
     let mut captures = vec![];
+    let mut paced = vec![];
     for w in windows.iter().filter(|w| w.kind == "input-capture") {
         use fujimod_emulator_ip::socionext::input_capture::{CHANNEL_STRIDE, TRANSMIT, WINDOW};
         use fujimod_emulator_xp5_io::input_capture::InputCapture;
@@ -243,6 +244,7 @@ pub fn register_all(
             }
             None => InputCapture::new(w.base, channels)?,
         };
+        let follows_pad = wiring.panel.as_ref().is_some_and(|p| p.pacing.is_some());
         if let Some(panel) = wiring.panel {
             if !wiring
                 .dma_transmit
@@ -251,7 +253,7 @@ pub fn register_all(
             {
                 return Err("input-capture panel channel needs a DMA transmit wire".into());
             }
-            capture = capture.with_panel(panel)?;
+            capture = capture.with_panel(panel, pins.clone())?;
         }
         for transmit in wiring.dma_transmit {
             if transmit.channel >= channels || transmit.request >= 63 {
@@ -272,7 +274,11 @@ pub fn register_all(
                 return Err("duplicate DMA request wire".into());
             }
         }
-        captures.push(bus.register(w.base, w.size, Box::new(capture))?);
+        let capture = bus.register(w.base, w.size, Box::new(capture))?;
+        captures.push(capture);
+        if follows_pad {
+            paced.push(capture);
+        }
     }
     let mut pairs = vec![];
     let mut views = vec![];
@@ -383,8 +389,10 @@ pub fn register_all(
         bus.depend_on(serial, pairs.iter().chain(&pins).copied().collect())?;
     }
     // A DMA word can schedule a capture or panel deadline in the other direction.
+    // A paced panel also follows its pad's function, which only the GPIO block changes.
     for capture in captures {
-        bus.depend_on(capture, pairs.clone())?;
+        let pads = pins.iter().filter(|_| paced.contains(&capture));
+        bus.depend_on(capture, pairs.iter().chain(pads).copied().collect())?;
     }
     Ok(())
 }

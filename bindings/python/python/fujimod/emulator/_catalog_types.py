@@ -1334,15 +1334,26 @@ class CacheSynchronization(TypedDict, total=False):
 
 
 class CapturePanel(TypedDict, total=False):
+    address_bits: Required[int]
     bit_period_ns: Required[int]
     channel: Required[int]
     columns: Required[int]
     control_opcodes: Required[list[int]]
     initial_high: Required[bool]
     one_is_white: Required[bool]
+    pacing: NotRequired[CapturePanelPacing | None]
     payload_opcodes: Required[list[int]]
     rows: Required[int]
+    segment_interrupt: NotRequired[int | None]
     selected_at_reset: Required[bool]
+
+
+class CapturePanelPacing(TypedDict, total=False):
+    function: Required[int]
+    line: Required[int]
+    period_ns: Required[int]
+    pin: Required[int]
+    port: Required[int]
 
 
 class CaptureScope(TypedDict, total=False):

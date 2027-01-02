@@ -2092,6 +2092,10 @@ fn block_window(
                 table.insert("columns".into(), integer(u64::from(panel.columns)));
                 table.insert("rows".into(), integer(u64::from(panel.rows)));
                 table.insert(
+                    "address_bits".into(),
+                    integer(u64::from(panel.address_bits)),
+                );
+                table.insert(
                     "one_is_white".into(),
                     toml::Value::Boolean(panel.one_is_white),
                 );
@@ -2101,6 +2105,18 @@ fn block_window(
                 );
                 table.insert("payload_opcodes".into(), opcodes(&panel.payload_opcodes));
                 table.insert("control_opcodes".into(), opcodes(&panel.control_opcodes));
+                if let Some(line) = panel.segment_interrupt {
+                    table.insert("segment_interrupt".into(), integer(u64::from(line)));
+                }
+                if let Some(pacing) = &panel.pacing {
+                    let mut row = toml::Table::new();
+                    row.insert("line".into(), integer(u64::from(pacing.line)));
+                    row.insert("port".into(), integer(u64::from(pacing.port)));
+                    row.insert("pin".into(), integer(u64::from(pacing.pin)));
+                    row.insert("function".into(), integer(u64::from(pacing.function)));
+                    row.insert("period_ns".into(), integer(pacing.period_ns));
+                    table.insert("pacing".into(), toml::Value::Table(row));
+                }
                 options.insert("panel".into(), toml::Value::Table(table));
             }
             if let Some(stage) = selection
