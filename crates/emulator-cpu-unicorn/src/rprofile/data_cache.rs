@@ -42,9 +42,10 @@
 //! of it. Time is the processor's virtual time in instruction entries.
 //!
 //! A clean or invalidate by address costs its own cycles on every line it
-//! names, held or not: the processor looks each one up and drains its store
-//! buffer. A program that cleans a buffer much larger than the cache pays for
-//! every line of the buffer, not for the few lines the cache still holds.
+//! names, held or not. The Cortex-R manuals give no number, only that cache
+//! operations take longer than other system-register writes, so the catalog
+//! holds a measured one. A program that cleans a buffer much larger than the
+//! cache pays for every line of the buffer, not for the few lines it holds.
 use fujimod_emulator_cpu::armv7r::{Region, matching_region};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
