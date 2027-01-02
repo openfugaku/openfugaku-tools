@@ -1,5 +1,4 @@
-# Cold OS boot: EL3 -> EL1t handoff at 0x991ec, after the stock reset stage. The
-# review and classification of each value is in research/xt50-132/README.md.
+# Cold OS boot: EL3 -> EL1t handoff at 0x991ec, after the stock reset stage.
 version = 1
 firmware = "xt50-132"
 load_firmware = true
@@ -12,7 +11,7 @@ volatile_dummy_cycles = 20
 
 # Four 1 GiB DRAM channels, as on the X-T5 and X-M5: the X-T50 memory-map routine
 # 0x3172d7c maps through 0x68000000 and its bus-drain helper 0x15b92d4 reads
-# 0x68000000, 0x80000000 and 0x1c0000000 (research/xt50-132/README.md §4).
+# 0x68000000, 0x80000000 and 0x1c0000000.
 [[ram]]
 base = 0
 size = 0x80000000
@@ -55,8 +54,7 @@ size = 0x40000
 # builds from the power controller; the X-T50 camera-app check 0x15c9a34 reads
 # it and takes the power-off path (fuji_native_power_cut 0x1473f08 at
 # 0x15ca2a0, halt 0x15ca2c0) when it is zero. Same value as the X100VI 1.31
-# and X-H2 5.30 loader-start profiles (research/x100vi-131/power-input.md,
-# research/xt5-431/hvf-board.md "+0x150 = 4").
+# and X-H2 5.30 loader-start profiles (the same +0x150 = 4).
 [[preload]]
 address = 0x18e20
 value = 4

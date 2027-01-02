@@ -23,7 +23,7 @@
         {
           "id": "analysis",
           "title": "Function index built and facts located",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "catalog",
@@ -43,12 +43,12 @@
         {
           "id": "flash-reader",
           "title": "Flash reader located",
-          "result": "pass"
+          "result": "fail"
         },
         {
           "id": "state-regions",
           "title": "State-dump regions located",
-          "result": "pass"
+          "result": "fail"
         },
         {
           "id": "restart-facts",
@@ -105,10 +105,9 @@
           "id": "analysis",
           "label": "Function index built and facts located",
           "stage": "analysis",
-          "result": "not-run",
-          "passed": 20,
-          "total": 21,
-          "detail": "20 of 21 facts",
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -141,18 +140,18 @@
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
-          "result": "pass",
-          "passed": 1,
-          "total": 1,
+          "result": "fail",
+          "passed": 0,
+          "total": 0,
           "milestone": true
         },
         {
           "id": "state-regions",
           "label": "State-dump regions located",
           "stage": "state-regions",
-          "result": "pass",
-          "passed": 1,
-          "total": 1
+          "result": "fail",
+          "passed": 0,
+          "total": 0
         },
         {
           "id": "restart-facts",
@@ -634,7 +633,7 @@
         {
           "id": "mod-target",
           "title": "Mod target generated from facts",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "mod-build",
@@ -694,7 +693,7 @@
           "id": "mod-target",
           "label": "Mod target generated from facts",
           "stage": "mod-target",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -742,6 +741,14 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/af-miss",
+          "label": "af-miss",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "walkthroughs/fujimod",
           "label": "fujimod",
           "stage": "walkthroughs",
@@ -752,14 +759,6 @@
         {
           "id": "walkthroughs/aspect-ratio",
           "label": "aspect-ratio",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/raw-teleconverter",
-          "label": "raw-teleconverter",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -856,14 +855,6 @@
         {
           "id": "walkthroughs/film-grain",
           "label": "film-grain",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/grain-texture",
-          "label": "grain-texture",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1078,14 +1069,6 @@
           "total": 1
         },
         {
-          "id": "walkthroughs/lens-compatibility",
-          "label": "lens-compatibility",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
           "id": "walkthroughs/recipe-exif",
           "label": "recipe-exif",
           "stage": "walkthroughs",
@@ -1286,32 +1269,8 @@
           "total": 1
         },
         {
-          "id": "walkthroughs/language-font-guard",
-          "label": "language-font-guard",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/fast-processing",
-          "label": "fast-processing",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
           "id": "walkthroughs/boot-setup",
           "label": "boot-setup",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/sd-autostart",
-          "label": "sd-autostart",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1336,6 +1295,22 @@
         {
           "id": "walkthroughs/usb-webcam",
           "label": "usb-webcam",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/request-wait",
+          "label": "request-wait",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/sunset-flash",
+          "label": "sunset-flash",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1371,6 +1346,15 @@
           "milestone": true
         },
         {
+          "id": "mod-build/af-miss",
+          "label": "af-miss links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/fujimod",
           "label": "fujimod links",
           "stage": "mod-build",
@@ -1382,15 +1366,6 @@
         {
           "id": "mod-build/aspect-ratio",
           "label": "aspect-ratio links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/raw-teleconverter",
-          "label": "raw-teleconverter links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1499,15 +1474,6 @@
         {
           "id": "mod-build/film-grain",
           "label": "film-grain links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/grain-texture",
-          "label": "grain-texture links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1749,15 +1715,6 @@
           "milestone": true
         },
         {
-          "id": "mod-build/lens-compatibility",
-          "label": "lens-compatibility links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
           "id": "mod-build/recipe-exif",
           "label": "recipe-exif links",
           "stage": "mod-build",
@@ -1983,35 +1940,8 @@
           "milestone": true
         },
         {
-          "id": "mod-build/language-font-guard",
-          "label": "language-font-guard links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/fast-processing",
-          "label": "fast-processing links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
           "id": "mod-build/boot-setup",
           "label": "boot-setup links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/sd-autostart",
-          "label": "sd-autostart links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -2039,6 +1969,24 @@
         {
           "id": "mod-build/usb-webcam",
           "label": "usb-webcam links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/request-wait",
+          "label": "request-wait links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/sunset-flash",
+          "label": "sunset-flash links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -2206,9 +2154,10 @@
   },
   "mods": {
     "af": "not-run",
+    "af-miss": "not-run",
     "fujimod": "not-run",
     "aspect-ratio": "not-run",
-    "raw-teleconverter": "not-run",
+    "raw-teleconverter": "inapplicable",
     "raw-crop-file": "not-run",
     "surround-view": "not-run",
     "desqueeze": "not-run",
@@ -2221,7 +2170,6 @@
     "card-films": "not-run",
     "film-editor": "not-run",
     "film-grain": "not-run",
-    "grain-texture": "not-run",
     "color-chrome": "not-run",
     "color-space": "not-run",
     "halation": "not-run",
@@ -2249,7 +2197,7 @@
     "recipe-qr-import": "not-run",
     "rec-delivery": "not-run",
     "snap-focus": "not-run",
-    "lens-compatibility": "not-run",
+    "lens-compatibility": "inapplicable",
     "recipe-exif": "not-run",
     "hide-films": "not-run",
     "disposable": "not-run",
@@ -2275,16 +2223,16 @@
     "ota-update": "not-run",
     "internal-data-backup": "not-run",
     "hardware-divide": "inapplicable",
-    "hardware-divide-history": "inapplicable",
     "live-view-speedups": "inapplicable",
     "eye-sensor-delay": "not-run",
     "video-bitrate": "not-run",
-    "language-font-guard": "not-run",
-    "fast-processing": "not-run",
+    "fast-processing": "inapplicable",
     "boot-setup": "not-run",
-    "sd-autostart": "not-run",
+    "sd-autostart": "inapplicable",
     "focus-stacking": "not-run",
     "restart-keeps-settings": "not-run",
-    "usb-webcam": "not-run"
+    "usb-webcam": "not-run",
+    "request-wait": "not-run",
+    "sunset-flash": "not-run"
   }
 }

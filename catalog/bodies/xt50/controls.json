@@ -872,7 +872,7 @@
           "band_low": 3067,
           "band_high": 3750,
           "sample": 3408,
-          "basis": "Scanner row 66 callback 0x14f7c34 reads tag 0x389f (3067) as the low bound and 0x389d (3750) as the high bound (0x14f7c6c). The callback also accepts an Fn1 press at 2102..2325 (tags 0x3893 2102, 0x3891 2325) according to research/xt50-132/controls.md section 2; that band is left undeclared because the model holds one band per key and the 2326..3066 band between them belongs to row 75's contact, so no single Fn1 band spans both. The sample is the band midpoint."
+          "basis": "Scanner row 66 callback 0x14f7c34 reads tag 0x389f (3067) as the low bound and 0x389d (3750) as the high bound (0x14f7c6c). The callback also accepts an Fn1 press at 2102..2325 (tags 0x3893 2102, 0x3891 2325) according to the X-T50 control scanner table; that band is left undeclared because the model holds one band per key and the 2326..3066 band between them belongs to row 75's contact, so no single Fn1 band spans both. The sample is the band midpoint."
         },
         {
           "control_id": "af_on_button",

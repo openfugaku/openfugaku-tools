@@ -1084,7 +1084,9 @@ mod tests {
 
     #[test]
     fn xp5_bodies_bundle_sd_card_starts() {
-        for id in ["xe5-112", "xh2-530", "xh2-533", "xh2s-730", "xs20-330"] {
+        for id in [
+            "xe5-112", "xh2-530", "xh2-533", "xh2s-730", "xs20-330", "xt50-132",
+        ] {
             let config = RunConfiguration::bundled(id).unwrap();
             let overlay = RunOverlay::bundled(&format!("{id}-sd-card-start")).unwrap();
             overlay.validate(&overlay.id, &config.id).unwrap();
@@ -1132,6 +1134,27 @@ mod tests {
             overlay.change,
             RunOverlayChange::Start {
                 start: RunStart::RomFlash
+            }
+        );
+    }
+
+    #[test]
+    fn xt50_bundles_rom_flash_and_setup_starts() {
+        let config = RunConfiguration::bundled("xt50-132").unwrap();
+        let rom = RunOverlay::bundled("xt50-132-rom-flash-start").unwrap();
+        rom.validate(&rom.id, &config.id).unwrap();
+        assert_eq!(
+            rom.change,
+            RunOverlayChange::Start {
+                start: RunStart::RomFlash
+            }
+        );
+        let setup = RunOverlay::bundled("xt50-132-setup-start").unwrap();
+        setup.validate(&setup.id, &config.id).unwrap();
+        assert_eq!(
+            setup.change,
+            RunOverlayChange::Start {
+                start: RunStart::Setup
             }
         );
     }

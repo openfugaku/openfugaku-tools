@@ -1,0 +1,105 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "xt50-132-sd-boot-v2",
+  "firmware_id": "xt50-132",
+  "update_sha256": "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212",
+  "update_offset": 700,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 1553159280
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 73728,
+    "load_address": 4286578688,
+    "crc32": 2250474533
+  },
+  "initializer_call": {
+    "address": 4286578804,
+    "word": 2483027973
+  },
+  "reset_stage": {
+    "flash_offset": 262144,
+    "size": 81920,
+    "load_address": 0,
+    "crc32": 1558857235
+  },
+  "section4_load": {
+    "decode": 12152,
+    "call_site": 10412,
+    "call_word": 2483028403,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 18616320,
+    "size": 12279808,
+    "flash_offset": 10223616,
+    "flash_size": 7602176
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 528384,
+      "size": 123584
+    },
+    {
+      "id": "0 bss",
+      "address": 651968,
+      "size": 4623680
+    },
+    {
+      "id": "3",
+      "address": 6819840,
+      "size": 8627304
+    },
+    {
+      "id": "4",
+      "address": 16388096,
+      "size": 688086
+    },
+    {
+      "id": "6",
+      "address": 18616320,
+      "size": 12279808
+    },
+    {
+      "id": "6 bss",
+      "address": 30896128,
+      "size": 15425536
+    },
+    {
+      "id": "7",
+      "address": 46321664,
+      "size": 22417408
+    },
+    {
+      "id": "7 bss",
+      "address": 68739072,
+      "size": 26955776
+    },
+    {
+      "id": "8 bss",
+      "address": 68739072,
+      "size": 26955776
+    },
+    {
+      "id": "5 bss",
+      "address": 226304,
+      "size": 617344
+    },
+    {
+      "id": "overlays",
+      "address": 95694848,
+      "size": 15470592
+    }
+  ],
+  "resident_region": {
+    "address": 15925248,
+    "size": 65536
+  }
+}
