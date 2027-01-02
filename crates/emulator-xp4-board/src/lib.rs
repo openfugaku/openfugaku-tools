@@ -4,7 +4,7 @@ pub mod catalog;
 mod definition;
 mod device_build;
 mod devices;
-mod dsp;
+pub mod dsp;
 mod jpeg;
 mod live_color;
 pub mod memory;
