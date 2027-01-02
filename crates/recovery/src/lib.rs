@@ -380,6 +380,16 @@ impl Recipe {
     /// `marble_init.bin` of XP5 SD boot v2 from the bundled facts of this firmware. The
     /// startup runs the installed firmware, so no update file is read.
     pub fn build_sd_boot_v2(&self) -> Result<Vec<image::File>> {
+        self.sd_boot_v2(xp5::sd_boot_v2::StageTable::Absent)
+    }
+    /// The same for an SD card whose `FUJIMOD.BIN` carries a stage table: the loader
+    /// copies the files the table names from the SD card into DRAM before the firmware
+    /// starts. The standard loader refuses such a `FUJIMOD.BIN`. A recipe with its own
+    /// loader build (`card_loader` `xe5`) gets that build either way.
+    pub fn build_sd_boot_v2_with_staged_files(&self) -> Result<Vec<image::File>> {
+        self.sd_boot_v2(xp5::sd_boot_v2::StageTable::Present)
+    }
+    fn sd_boot_v2(&self, stage: xp5::sd_boot_v2::StageTable) -> Result<Vec<image::File>> {
         let facts = sd_boot_v2_facts(&self.firmware_id)?;
         require(
             facts.update_sha256 == self.source_sha256,
@@ -391,7 +401,7 @@ impl Recipe {
                 self.missing.join(", ")
             ))
         })?;
-        xp5::sd_boot_v2::package(setup, &facts)
+        xp5::sd_boot_v2::package(setup, &facts, stage)
     }
     /// Boot files retain the stock updater and storage drivers. DAT is copied
     /// verbatim to its required root filename, including signed containers.

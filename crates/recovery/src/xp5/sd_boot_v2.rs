@@ -29,11 +29,28 @@ const XE5: Asset = Asset {
     layout: include_str!("../../assets/sd-boot-v2-xp5-xe5-loader.generated.json"),
 };
 
-fn asset(loader: CardLoader) -> Result<&'static Asset> {
-    match loader {
-        CardLoader::Standard => Ok(&STANDARD),
-        CardLoader::Xe5 => Ok(&XE5),
-        CardLoader::Xm5 => Err(image::Error::Invalid(
+/// The standard sources built to take a stage table as well. The standard loader
+/// refuses a `FUJIMOD.BIN` that carries one.
+const STAGE: Asset = Asset {
+    image: include_bytes!("../../assets/sd-boot-v2-xp5-stage-loader.generated.bin"),
+    layout: include_str!("../../assets/sd-boot-v2-xp5-stage-loader.generated.json"),
+};
+
+/// Whether the `FUJIMOD.BIN` the loader will read carries a stage table: files the
+/// loader copies from the SD card into DRAM before the firmware starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StageTable {
+    Absent,
+    Present,
+}
+
+fn asset(loader: CardLoader, stage: StageTable) -> Result<&'static Asset> {
+    match (loader, stage) {
+        (CardLoader::Standard, StageTable::Absent) => Ok(&STANDARD),
+        (CardLoader::Standard, StageTable::Present) => Ok(&STAGE),
+        // The X-E5 has one build, for both.
+        (CardLoader::Xe5, _) => Ok(&XE5),
+        (CardLoader::Xm5, _) => Err(image::Error::Invalid(
             "No XP5 SD boot v2 loader is built for this body's card loader".into(),
         )),
     }
@@ -66,10 +83,15 @@ struct Symbols {
     setup_sd_board: usize,
 }
 
-/// Build `marble_init.bin` from a body's XP5 setup facts and its SD boot v2 facts.
-pub(crate) fn package(setup: &Setup, facts: &FirmwareSdBootV2) -> Result<Vec<File>> {
+/// Build `marble_init.bin` from a body's XP5 setup facts and its SD boot v2 facts, with
+/// the loader for a `FUJIMOD.BIN` with or without a stage table.
+pub(crate) fn package(
+    setup: &Setup,
+    facts: &FirmwareSdBootV2,
+    stage: StageTable,
+) -> Result<Vec<File>> {
     facts.validate().map_err(image::Error::Invalid)?;
-    let asset = asset(setup.card_loader)?;
+    let asset = asset(setup.card_loader, stage)?;
     let layout: Layout =
         serde_json::from_str(asset.layout).map_err(|e| image::Error::Invalid(e.to_string()))?;
     require(
@@ -197,13 +219,27 @@ mod tests {
 
     #[test]
     fn a_card_loader_without_a_v2_build_is_refused() {
-        let error = match asset(CardLoader::Xm5) {
-            Ok(_) => panic!("the xm5 card loader has no SD boot v2 build"),
-            Err(error) => error.to_string(),
-        };
+        for stage in [StageTable::Absent, StageTable::Present] {
+            let error = match asset(CardLoader::Xm5, stage) {
+                Ok(_) => panic!("the xm5 card loader has no SD boot v2 build"),
+                Err(error) => error.to_string(),
+            };
+            assert_eq!(
+                error,
+                "No XP5 SD boot v2 loader is built for this body's card loader"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_stage_table_on_a_standard_body_selects_the_stage_build() {
+        let image = |loader, stage| asset(loader, stage).unwrap().image;
+        let standard = image(CardLoader::Standard, StageTable::Absent);
+        let stage = image(CardLoader::Standard, StageTable::Present);
+        assert_ne!(standard, stage);
         assert_eq!(
-            error,
-            "No XP5 SD boot v2 loader is built for this body's card loader"
+            image(CardLoader::Xe5, StageTable::Absent),
+            image(CardLoader::Xe5, StageTable::Present)
         );
     }
 }

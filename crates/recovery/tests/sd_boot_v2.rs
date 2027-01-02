@@ -52,6 +52,43 @@ fn staging_is_clear_of_the_firmware_and_the_resident_region() {
     assert_eq!(staging.address, 0x600_0000);
 }
 
+/// The loader's binding: its 54 fields, then the firmware id.
+fn binding<'a>(file: &'a [u8], id: &[u8]) -> &'a [u8] {
+    let end = file.windows(id.len()).rposition(|w| w == id).unwrap();
+    &file[end - 54 * 8..end + id.len()]
+}
+
+#[test]
+fn staged_files_get_the_loader_that_takes_a_stage_table() {
+    let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
+    for firmware in ["xs20-330", "x100vi-131"] {
+        let recipe = Recipe::bundled(firmware).unwrap().unwrap();
+        let standard = &recipe.build_sd_boot_v2().unwrap()[0];
+        let staged = &recipe.build_sd_boot_v2_with_staged_files().unwrap()[0];
+        assert_eq!(staged.name, "marble_init.bin");
+        // Another loader on the same page, bound with the same facts.
+        assert_eq!(standard.bytes[..4], staged.bytes[..4], "{firmware}");
+        assert_ne!(standard.bytes, staged.bytes, "{firmware}");
+        assert!(staged.bytes.len() <= 0x38800, "{firmware}");
+        let facts = catalog.sd_boot_v2(firmware).unwrap();
+        let id = facts.firmware_id.as_bytes();
+        assert_eq!(
+            binding(&standard.bytes, id),
+            binding(&staged.bytes, id),
+            "{firmware}"
+        );
+    }
+}
+
+#[test]
+fn the_xe5_loader_is_the_same_with_and_without_staged_files() {
+    let recipe = Recipe::bundled("xe5-112").unwrap().unwrap();
+    assert_eq!(
+        recipe.build_sd_boot_v2().unwrap()[0].bytes,
+        recipe.build_sd_boot_v2_with_staged_files().unwrap()[0].bytes
+    );
+}
+
 #[test]
 fn a_firmware_without_facts_is_refused() {
     let recipe = Recipe::bundled("xt5-431").unwrap().unwrap();

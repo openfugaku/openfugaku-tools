@@ -569,6 +569,13 @@ same sources built for size: the X-E5's setup leaves 30,720 bytes of SRAM, less 
 loader. That build keeps the SD host as the boot ROM left it and reads FAT32 and exFAT. A recipe whose
 `card_loader` is `xm5` is refused: no loader is built for it. This startup has not run on a camera.
 
+A `FUJIMOD.BIN` can carry a stage table: files the loader copies from the SD card into DRAM before
+the firmware starts, for the resident image to read there. The standard loader refuses such a
+`FUJIMOD.BIN`. `sd-boot-v2 FIRMWARE NEW_DIRECTORY --staged-files` writes `marble_init.bin` with
+`assets/sd-boot-v2-xp5-stage-loader.generated.bin`, the standard sources built to take the table
+too. Without the option every body keeps the standard loader. A recipe whose `card_loader` is `xe5`
+has one loader build, and the option does not change it. The stage build has not run on a camera.
+
 `sd-boot-v2-stage1 FIRMWARE DAT NEW_DIRECTORY` builds the board's `ffsys.bin`
 and the universal `ffboot.bin`. For a complete startup set, use
 `sd-boot-v2-sd-card FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY`. Supply
