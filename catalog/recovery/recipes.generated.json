@@ -26715,10 +26715,50 @@
         }
       ]
     },
-    "updater": null,
-    "missing": [
-      "version-independent stock updater acceptance"
-    ]
+    "updater": {
+      "public_version": [
+        4,
+        50
+      ],
+      "version_getter": {
+        "address": 21583916,
+        "size": 88,
+        "sha256": "10504e7ab95a07db96e73751b104cbb4f1bedb32bcc56263e6faa11d55d70df5"
+      },
+      "configuration": {
+        "kind": "reader",
+        "address": 21581572
+      },
+      "getter_arguments": 1,
+      "comparison": {
+        "address": 45000472,
+        "size": 568,
+        "sha256": "5b1b4a642cd0839ce175dd7939c3bb899df299b74040e7c379232782c1f911b2"
+      },
+      "target_major": 38502576,
+      "target_minor": 38502580,
+      "current_major": 38502584,
+      "current_minor": 38502588,
+      "version_producer": {
+        "address": 48018744,
+        "size": 164,
+        "sha256": "4972fdd6310aec030f50344ee0973efc01a5e40a449d89ec942e9817d6616cec"
+      },
+      "producer_stop": 48018780,
+      "version_context_pointer": 63642672,
+      "version_context": 38502048,
+      "current_major_setter": {
+        "address": 48022744,
+        "size": 56,
+        "sha256": "9c1a8d2596209bcc436b42dee08f6f582cfea6972cbc0a9abe17f1fb329315e1"
+      },
+      "current_minor_setter": {
+        "address": 48022800,
+        "size": 56,
+        "sha256": "0d218a5ef47a9e93a6aaacac29ba5a5969b37770e6ffa67ee738a1e0a620faa1"
+      }
+    },
+    "missing": []
   },
   {
     "firmware_id": "xt50-132",

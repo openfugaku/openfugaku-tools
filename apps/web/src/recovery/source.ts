@@ -53,3 +53,8 @@ export function recoverySource(
     bytes: recipe.source_size,
   };
 }
+
+/** The card loads part of the firmware from the camera, so it is made for the installed version. */
+export function usesInstalledFirmware(id: string): boolean {
+  return recipes.some((r) => r.firmware_id === id && r.xp5?.stock_selector);
+}

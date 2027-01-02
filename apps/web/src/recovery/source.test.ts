@@ -5,6 +5,10 @@ test('recovery looks up a verified mirror without depending on emulator support'
   const source = recoverySource('X-T5', (id) => id === 'xt5-431');
   expect(source).toMatchObject({ id: 'xt5-431', model: 'X-T5', version: '4.31', bytes: 109365284 });
   expect(source?.sha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(recoverySource('X-T5', (id) => id.startsWith('xt5-'))).toMatchObject({
+    id: 'xt5-432',
+    version: '4.32',
+  });
   expect(recoverySource('X-E2', (id) => id === 'xe2-411')?.id).toBe('xe2-411');
   expect(recoverySource('X-E2S', (id) => id === 'xe2-411')).toBeUndefined();
 });

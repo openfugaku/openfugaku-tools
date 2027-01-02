@@ -6,7 +6,7 @@ import { zipBlob } from '@fujimod/emulator-ui/archive';
 import { catalog as reference, initialize } from 'fujimod';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 
-import { recoverySource, recoverySources } from './source';
+import { recoverySource, recoverySources, usesInstalledFirmware } from './source';
 import type { MirroredFirmware } from '../cameras/fetch-firmware';
 import { recoveryCameras, recoveryPlan } from './identify';
 import type { LibraryFirmware } from '../cameras/store';
@@ -53,6 +53,14 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
   const [mirrorFailed, setMirrorFailed] = createSignal(false);
   const direct = () => (mirrorFailed() ? undefined : source());
   const [fetching, setFetching] = createSignal(false);
+  /** Other versions this camera has cards for, when its card uses the installed firmware. */
+  const otherVersions = () => {
+    const firmware = direct();
+    if (!firmware || !usesInstalledFirmware(firmware.id)) return '';
+    return supportedVersions()
+      .filter((version) => version !== firmware.version)
+      .join(' or ');
+  };
 
   const chosen = () => library.chosen();
   createEffect(
@@ -184,6 +192,13 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
             <span>
               {firmware().model} · Firmware {firmware().version}
             </span>
+            <Show when={otherVersions()}>
+              <p>
+                This SD card is for a camera with firmware {firmware().version} installed. If yours
+                has {otherVersions()}, make the card on the <a href="/recovery/">Recovery page</a>{' '}
+                and choose {otherVersions()} there.
+              </p>
+            </Show>
             <Show when={buildError()}>
               <p class="recovery-error" role="alert">
                 {buildError()}
