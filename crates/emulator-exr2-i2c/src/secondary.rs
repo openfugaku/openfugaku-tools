@@ -24,7 +24,8 @@ pub struct Contract {
     /// transaction parks the active one here and swaps the addressed one in.
     #[serde(default)]
     pub banks: Vec<Bank>,
-    /// The declared register target whose registers 0..4 feed the lens bridge.
+    /// The declared register target, or primary-bus command-register part, whose
+    /// registers 0..4 feed the lens bridge.
     #[serde(default)]
     pub bridge_address: Option<u8>,
 }
@@ -40,9 +41,18 @@ pub struct Bank {
 }
 
 impl Registers {
-    /// Registers of the bridge target, whether it is active or parked.
+    /// Registers of the bridge target: a command-register part, or a register
+    /// target whether it is active or parked.
     pub fn bridge_registers(&self) -> &WordMap {
         let c = &self.secondary;
+        if let Some(part) = self
+            .parts
+            .command_registers
+            .iter()
+            .find(|p| Some(p.address) == c.bridge_address)
+        {
+            return &part.registers;
+        }
         match c.bridge_address {
             Some(a) if c.register_address != Some(a) => c
                 .banks
@@ -268,6 +278,25 @@ impl Registers {
                     )?;
                     self.regs.insert(8, 0xa);
                 }
+                (Phase::WritingData, 0xb)
+                    if self.parts.status_index(self.parts.target).is_some()
+                        && self.parts.payload.len() == 2 =>
+                {
+                    let index = self.parts.status_index(self.parts.target).unwrap();
+                    let payload = self.parts.payload.clone();
+                    self.secondary_begin(
+                        (
+                            Op::StopWrite,
+                            2,
+                            Phase::Idle,
+                            Finish::StatusWrite { index, payload },
+                        ),
+                        connected,
+                        routes,
+                        actions,
+                    )?;
+                    self.regs.insert(8, 0xa);
+                }
                 (Phase::WritingData, 0xb) if self.parts.payload.len() == 2 => {
                     let register = u32::from(self.parts.payload[0]);
                     let byte = self.parts.payload[1];
@@ -338,17 +367,22 @@ impl Registers {
                         self.regs.insert(8, if value == 0x2a { 0xa } else { 0xe });
                     }
                     ReceiveCommand::Stop => {
-                        let register = if self.parts.target == self.secondary.pwic_address {
-                            self.parts.pwic_prefix.ok_or_else(|| {
-                                fujimod_emulator_devices::Unsupported("Missing PWIC prefix".into())
-                            })?
+                        let finish = if self.parts.status_index(self.parts.target).is_some() {
+                            Finish::StatusRead
                         } else {
-                            u32::from(*self.parts.payload.first().ok_or_else(|| {
-                                fujimod_emulator_devices::Unsupported("Missing bus1 prefix".into())
-                            })?)
+                            let register = if self.parts.target == self.secondary.pwic_address {
+                                self.parts.pwic_prefix.ok_or_else(|| {
+                                    fujimod_emulator_devices::Unsupported("Missing PWIC prefix".into())
+                                })?
+                            } else {
+                                u32::from(*self.parts.payload.first().ok_or_else(|| {
+                                    fujimod_emulator_devices::Unsupported("Missing bus1 prefix".into())
+                                })?)
+                            };
+                            Finish::Read(register)
                         };
                         self.secondary_begin(
-                            (Op::StopRead, 2, Phase::Idle, Finish::Read(register)),
+                            (Op::StopRead, 2, Phase::Idle, finish),
                             connected,
                             routes,
                             actions,
@@ -373,6 +407,38 @@ impl Registers {
         let contract = &self.secondary;
         let mode = self.regs.get_or_zero(0x10);
         if self.phase == Phase::AwaitingAddress
+            && self.regs.get_or_zero(8) == 0xa
+            && let Some(index) = p.status_index(Some((value >> 1) as u8))
+            && p.admitted(Some(p.status[index].address))
+        {
+            let read = value & 1 != 0;
+            let addr = p.status[index].address;
+            let frame = p.status[index].frame.clone();
+            self.secondary_begin(
+                (
+                    if read {
+                        Op::AddressRead
+                    } else {
+                        Op::AddressWrite
+                    },
+                    if read { 4 } else { 0xc },
+                    if read {
+                        Phase::ReadingData
+                    } else {
+                        Phase::WritingData
+                    },
+                    Finish::None,
+                ),
+                connected,
+                routes,
+                actions,
+            )?;
+            self.parts.target = Some(addr);
+            self.parts.target_present = true;
+            if read {
+                self.rx_bytes = frame;
+            }
+        } else if self.phase == Phase::AwaitingAddress
             && self.regs.get_or_zero(8) == 0xa
             && p.admitted(contract.register_address)
             && contract
@@ -448,7 +514,9 @@ impl Registers {
             if !p.admitted(p.target) {
                 return super::fail("Secondary bus data has no admitted target");
             }
-            if p.target == contract.pwic_address {
+            if let Some(index) = p.status_index(p.target) {
+                p.status[index].validate_byte(&p.payload, value as u8)?;
+            } else if p.target == contract.pwic_address {
                 if p.payload.is_empty() {
                     if p.pwic_registers.get(value).is_none() {
                         return super::fail(format!(

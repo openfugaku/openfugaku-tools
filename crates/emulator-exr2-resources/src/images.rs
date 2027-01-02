@@ -3,6 +3,7 @@
 //! types; this crate, the sessions and the models that use no image type
 //! reach it only through [`ImageResources`].
 use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::exr::display_pipe::LiveVideoHandle;
 use serde::{Deserialize, Serialize};
 use std::{
     any::Any,
@@ -224,6 +225,10 @@ pub trait ImageResources: Send + Sync {
         record: &SensorRecord,
         frames: &mut dyn FnMut() -> Result<Checkpoint, String>,
     ) -> Result<SensorSnapshot, String>;
+    /// Return a live-video handle for an output-channels image wire, if supported.
+    fn live_video(&self, name: &str) -> Result<LiveVideoHandle, String> {
+        Err(format!("{name} does not expose a live-video handle"))
+    }
 }
 
 /// A run's declared image, statistics and sensor input documents.

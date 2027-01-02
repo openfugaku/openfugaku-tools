@@ -108,6 +108,8 @@ impl Output {
 pub struct Options {
     pub output_settle_ticks: u64,
     pub reset_ready: bool,
+    #[serde(default)]
+    pub divider_ready_bit28: bool,
 }
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -247,11 +249,15 @@ impl Device for Clocks {
             } else {
                 0
             };
-        u64::from(if matches!(index, 14 | 16) && value & REQUEST != 0 {
+        let mut out = if matches!(index, 14 | 16) && value & REQUEST != 0 {
             value | READY
         } else {
             value
-        })
+        };
+        if self.options.divider_ready_bit28 && index <= 0x20 / 4 {
+            out |= REQUEST;
+        }
+        u64::from(out)
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
         if address == SD_TIMING && size == 4 {
@@ -408,6 +414,7 @@ mod tests {
             Options {
                 output_settle_ticks: 5,
                 reset_ready: true,
+                divider_ready_bit28: false,
             },
             (),
         )

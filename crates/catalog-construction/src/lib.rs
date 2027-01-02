@@ -373,6 +373,9 @@ pub enum Parts {
         /// touch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         touch: Option<Touch>,
+        /// Command-register part address whose registers 0..4 feed the lens bridge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bridge_address: Option<u8>,
     },
     /// secondary hardware.
     #[serde(rename = "secondary")]
@@ -403,6 +406,9 @@ pub enum Parts {
         /// Further register chips on the bus.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         extra_registers: Vec<ExtraRegisters>,
+        /// Register/status targets on the secondary bus.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        status: Vec<StatusRegisters>,
     },
 }
 
@@ -694,6 +700,59 @@ pub enum ConstructionModel {
         /// irqs.
         irqs: Vec<Irqs>,
     },
+    /// exr-adc hardware.
+    #[serde(rename = "exr-adc")]
+    ExrAdc,
+    /// exr-command-gpu hardware.
+    #[serde(rename = "exr-command-gpu")]
+    ExrCommandGpu {
+        /// Completion interrupt output.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        irq: Option<Irqs>,
+    },
+    /// exr-display-pipe hardware.
+    #[serde(rename = "exr-display-pipe")]
+    ExrDisplayPipe {
+        /// Frame-level interrupt output.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        irq: Option<Irqs>,
+        /// Blank-entry layer update interrupt output.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_irq: Option<Irqs>,
+        /// Optional `output-channels` wire supplying live ISP video frames.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        live_video: Option<String>,
+    },
+    /// exr-sensor-control hardware (EXR image input sensor side).
+    #[serde(rename = "exr-sensor-control")]
+    ExrSensorControl {
+        /// Exposure wire published by sensor commands.
+        exposure: String,
+        /// Phase-edge wire.
+        edges: String,
+        /// Optional scene input sampled by still readouts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        images: Option<String>,
+    },
+    /// exr-resizer hardware (EXR packed 4:2:2 image resizer).
+    #[serde(rename = "exr-resizer")]
+    ExrResizer {
+        /// Completion interrupt output.
+        irq: Core,
+    },
+    /// exr-still-engine hardware (EXR RAW or color still image engine).
+    #[serde(rename = "exr-still-engine")]
+    ExrStillEngine {
+        /// Optional white-balance parameter wire shared by the statistics block.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        white_balance: Option<String>,
+    },
+    /// exr-pro-jpeg hardware (EXR Pro JPEG codec and DMA).
+    #[serde(rename = "exr-pro-jpeg")]
+    ExrProJpeg,
+    /// register-stub hardware.
+    #[serde(rename = "register-stub")]
+    RegisterStub,
     /// exr2-system-timers hardware.
     #[serde(rename = "exr2-system-timers")]
     Exr2SystemTimers {
@@ -1029,6 +1088,9 @@ pub enum ConstructionModel {
         /// Statistics grid wire, when the sensor publishes one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grid: Option<String>,
+        /// Parameter wire that receives this block's parameter page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shared_parameters: Option<String>,
     },
     /// usb hardware.
     #[serde(rename = "usb")]

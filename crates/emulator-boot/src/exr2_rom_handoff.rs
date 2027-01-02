@@ -18,7 +18,16 @@ pub(crate) struct Handoff {
     nand_readback: Vec<(u64, u64)>,
     writes: Vec<(u64, u64, u8, u64)>,
     write_overrides: BTreeMap<String, BTreeMap<String, u64>>,
+    #[serde(default)]
+    memory_writes: BTreeMap<String, Vec<MemoryWrite>>,
     core0: Processor,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemoryWrite {
+    address: u64,
+    words: Vec<u32>,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +40,18 @@ struct Processor {
     mpu: Vec<[u32; 3]>,
 }
 
+fn node_window_base(session: &Session, name: &str) -> Option<u64> {
+    session.definition["devices"]["nodes"]
+        .as_array()?
+        .iter()
+        .find(|node| node.get("name").and_then(|v| v.as_str()) == Some(name))?
+        .get("windows")?
+        .as_array()?
+        .first()?
+        .get("base")?
+        .as_u64()
+}
+
 impl Handoff {
     pub(crate) fn bundled() -> Result<Self, String> {
         toml::from_str(SOURCE).map_err(|error| format!("EXR II rom-handoff.toml: {error}"))
@@ -41,6 +62,9 @@ impl Handoff {
             .as_str()
             .ok_or("EXR II ROM hand-off needs a body")?;
         let overrides = self.write_overrides.get(body);
+        let memory_writes = self.memory_writes.get(body);
+        let sd_base = node_window_base(session, "sd").unwrap_or(0xfff5_0000);
+        let nand_base = node_window_base(session, "nand").unwrap_or(0xfff5_2000);
         let nand = session.nand_medium("nand")?;
         let geometry = if nand.options().page_bytes == 512 {
             4
@@ -51,22 +75,27 @@ impl Handoff {
             self.writes
                 .iter()
                 .enumerate()
-                .map(
-                    |(index, &(tick, address, size, value))| StartupDeviceWrite {
+                .map(|(index, &(tick, address, size, value))| {
+                    let relocated = if (0xfff5_0000..0xfff5_0200).contains(&address) {
+                        sd_base + (address - 0xfff5_0000)
+                    } else {
+                        address
+                    };
+                    StartupDeviceWrite {
                         tick,
-                        address,
+                        address: relocated,
                         size,
                         value: overrides
                             .and_then(|values| values.get(&index.to_string()))
                             .copied()
                             .unwrap_or(value),
-                    },
-                );
+                    }
+                });
         let nand_state = std::iter::once((0xfff5_2000, geometry))
             .chain(self.nand_readback.iter().copied())
             .map(|(address, value)| StartupDeviceWrite {
                 tick: self.tick,
-                address,
+                address: nand_base + (address - 0xfff5_2000),
                 size: 4,
                 value,
             });
@@ -74,6 +103,16 @@ impl Handoff {
             .board
             .initialize_device_bus(0, writes.chain(nand_state), self.tick, self.phase)?;
         load_stage_one(session)?;
+        if let Some(memory_writes) = memory_writes {
+            for write in memory_writes {
+                let bytes: Vec<u8> = write
+                    .words
+                    .iter()
+                    .flat_map(|word| word.to_le_bytes())
+                    .collect();
+                session.board.write_physical(write.address, &bytes)?;
+            }
+        }
 
         let cpu = session.board.cpu(0)?;
         let cp15 = |crn, crm, opc2, value: u32| {
@@ -115,7 +154,7 @@ impl Handoff {
 
 pub(crate) fn load_stage_one(session: &mut Session) -> Result<(), String> {
     const FIRST_STAGE_BLOCK: usize = 2;
-    const STAGE_BLOCKS: usize = 2;
+    const STAGE_BYTES: usize = 256 * 1024;
     const MARKER_PAGES: u32 = 6;
     const MARKER_BYTE: usize = 5;
 
@@ -125,8 +164,9 @@ pub(crate) fn load_stage_one(session: &mut Session) -> Result<(), String> {
     let nand = session.nand_medium("nand")?;
     let pages = nand.options().pages_per_block;
     let block_bytes = nand.options().page_bytes * pages as usize;
+    let stage_blocks = (STAGE_BYTES / block_bytes).max(1);
     let mut spare = [0; MARKER_BYTE + 1];
-    let mut image = vec![0; STAGE_BLOCKS * block_bytes];
+    let mut image = vec![0; stage_blocks * block_bytes];
     let mut good = 0_usize;
     for block in 0..nand.options().bytes / block_bytes as u64 {
         let mut usable = true;
@@ -146,11 +186,11 @@ pub(crate) fn load_stage_one(session: &mut Session) -> Result<(), String> {
                 block * block_bytes as u64,
                 &mut image[offset..offset + block_bytes],
             )?;
-            if index + 1 == STAGE_BLOCKS {
+            if index + 1 == stage_blocks {
                 return session.board.write_physical(0, &image);
             }
         }
         good += 1;
     }
-    Err("internal flash does not contain both EXR II stage-1 blocks".into())
+    Err("internal flash does not contain all EXR II stage-1 blocks".into())
 }

@@ -390,12 +390,68 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         RunInputs::Exr2(_) | RunInputs::Xp4(_) => None,
     });
     let dram_address_space_limit_bytes = resolved.dram_address_space_limit_bytes()?;
-    let execution = graph::assemble(
+    let starts: Vec<graph::ProcessorStart> = firmware
+        .reset_release
+        .as_ref()
+        .map(|release| {
+            resolved
+                .reference
+                .soc
+                .processors
+                .iter()
+                .filter(|processor| processor.released == Some(false))
+                .map(|processor| {
+                    let mut registers: Vec<(fujimod_emulator_cpu::Register, u64)> = processor
+                        .registers
+                        .iter()
+                        .map(|reg| {
+                            let register = match reg.register {
+                                fujimod_catalog::reference::ProcessorRegister::Pc => {
+                                    fujimod_emulator_cpu::Register::Pc
+                                }
+                                fujimod_catalog::reference::ProcessorRegister::Sp => {
+                                    fujimod_emulator_cpu::Register::Sp
+                                }
+                                fujimod_catalog::reference::ProcessorRegister::Pstate => {
+                                    fujimod_emulator_cpu::Register::Pstate
+                                }
+                                fujimod_catalog::reference::ProcessorRegister::Cpsr => {
+                                    fujimod_emulator_cpu::Register::Arm32(
+                                        fujimod_emulator_cpu::arm::Register::Cpsr,
+                                    )
+                                }
+                            };
+                            let value = if register == fujimod_emulator_cpu::Register::Pc {
+                                release.target
+                            } else {
+                                reg.value
+                            };
+                            (register, value)
+                        })
+                        .collect();
+                    if !registers
+                        .iter()
+                        .any(|(register, _)| *register == fujimod_emulator_cpu::Register::Pc)
+                    {
+                        registers.push((fujimod_emulator_cpu::Register::Pc, release.target));
+                    }
+                    graph::ProcessorStart {
+                        processor_id: processor.id.clone(),
+                        released: false,
+                        parked_until_sgi: false,
+                        registers,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let execution = graph::assemble_with_starts(
         &resolved.reference,
         dram_address_space_limit_bytes,
         execution_policy.instructions_per_tick,
         board_ticks_per_second,
         configuration.cpu_backend(),
+        &starts,
     )?;
     let execution_value = graph::value(
         &resolved.reference,
@@ -2355,6 +2411,8 @@ pub struct RecReport {
     pub setup_presses: usize,
     /// Per processor translated-code cache allocated to each Unicorn engine.
     pub translation_cache_size_bytes: u32,
+    /// First active scanout node presenting configured graphics, when present.
+    pub scanout_node: Option<String>,
     /// First active scanout output presenting configured graphics, when present.
     pub scanout_instance: Option<usize>,
     pub failure: Option<String>,
@@ -2440,16 +2498,18 @@ fn pending(session: &Session, r: &Readiness) -> Result<bool, String> {
 fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecReport, String> {
     let o = &spec.observation;
     let pending = pending(session, &o.readiness)?;
-    let scanout_instance = if session.powered_off() {
+    let active = if session.powered_off() {
         None
     } else {
-        presented_instances(&session.scanout_state(&o.scanout)?)
-            .into_iter()
-            .next()
+        active_scanout_with_preferred(session, Some(o.scanout.as_str()))?
     };
-    if scanout_instance.is_some() {
+    if active.is_some() {
         session.board.note_first_frame();
     }
+    let (scanout_node, scanout_instance) = match active {
+        Some((node, instance)) => (Some(node), Some(instance)),
+        None => (None, None),
+    };
     Ok(RecReport {
         status: "running".into(),
         powered_off: session.powered_off(),
@@ -2463,6 +2523,7 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
         pending,
         setup_presses: presses,
         translation_cache_size_bytes: session.board.translation_cache_size_bytes(),
+        scanout_node,
         scanout_instance,
         failure: None,
         discovery_callee_stubs: session.board.discovery_callee_stubs(),
@@ -2979,16 +3040,42 @@ pub fn scanout_node(session: &Session) -> Result<String, String> {
     Ok(node)
 }
 
+fn active_scanout_with_preferred(
+    session: &Session,
+    preferred: Option<&str>,
+) -> Result<Option<(String, usize)>, String> {
+    if let Some(name) = preferred
+        && let Ok(display) = session.scanout_state(name)
+        && let Some(instance) = presented_instances(&display).into_iter().next()
+    {
+        return Ok(Some((name.to_owned(), instance)));
+    }
+    for name in session.nodes.keys() {
+        if preferred == Some(name.as_str()) {
+            continue;
+        }
+        let Ok(display) = session.scanout_state(name) else {
+            continue;
+        };
+        if let Some(instance) = presented_instances(&display).into_iter().next() {
+            return Ok(Some((name.clone(), instance)));
+        }
+    }
+    Ok(None)
+}
+
+/// First active scanout node and instance presenting configured graphics.
+pub fn active_scanout(session: &Session) -> Result<Option<(String, usize)>, String> {
+    let preferred = scanout_node(session).ok();
+    active_scanout_with_preferred(session, preferred.as_deref())
+}
+
 /// Capture the first active native scanout output without advancing guest time.
 pub fn screenshot(session: &Session) -> Result<Vec<u8>, String> {
-    let spec = session_prepared(session)?;
-    let display = session.scanout_state(&spec.observation.scanout)?;
-    let instance = presented_instances(&display)
-        .into_iter()
-        .next()
+    let (node, instance) = active_scanout(session)?
         .ok_or("no active scanout output presents configured graphics")?;
     let frame = session
-        .scanout(&spec.observation.scanout, instance, true, false)?
+        .scanout(&node, instance, true, false)?
         .ok_or("active scanout output has no configured frame")?;
     let rgb = frame.rgb.ok_or("scanout did not return RGB")?;
     fujimod_recording::Frame::rgb(
@@ -3016,11 +3103,7 @@ pub fn lcd_frames(
     if !published.is_empty() {
         return Ok(published);
     }
-    let Ok(scanout) = scanout_node(session) else {
-        return Ok(Vec::new());
-    };
-    let display = session.scanout_state(&scanout)?;
-    let Some(instance) = presented_instances(&display).into_iter().next() else {
+    let Some((scanout, instance)) = active_scanout(session)? else {
         return Ok(Vec::new());
     };
     let Some(frame) = session.scanout(&scanout, instance, true, false)? else {

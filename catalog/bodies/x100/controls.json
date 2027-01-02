@@ -38,6 +38,7 @@
       115
     ]
   },
+  "analog_levels": 1024,
   "controls": {
     "ae_zoom_out_button": {
       "name": "AE (autoexposure) / Playback zoom out button",
@@ -49,8 +50,15 @@
       "default_function": "Choose metering; in playback, zoom out from the current picture.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AE"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-2-10"
+      ]
     },
     "af_button": {
       "name": "AF (autofocus) button",
@@ -62,8 +70,15 @@
       "default_function": "Select the focus area and adjust its size when area AF is selected.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AF"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-2-9"
+      ]
     },
     "afl_ael_button": {
       "name": "AFL/AEL (focus lock/exposure) button",
@@ -75,8 +90,15 @@
       "default_function": "AE lock only by default; pressing locks exposure, and it can be assigned another AE/AF-lock role.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AE_LOCK"
+        }
+      },
+      "connection_ids": [
+        "controls-adc-7"
+      ]
     },
     "aperture_ring": {
       "name": "Aperture ring",
@@ -91,8 +113,8 @@
           "label": "A"
         },
         {
-          "id": "F2.0–F16 in 1/3 EV steps",
-          "label": "F2.0–F16 in 1/3 EV steps"
+          "id": "F2.0\u2013F16 in 1/3 EV steps",
+          "label": "F2.0\u2013F16 in 1/3 EV steps"
         }
       ],
       "default_function": "Set aperture; A lets the camera select aperture in the appropriate exposure modes.",
@@ -106,7 +128,7 @@
               "id": "A"
             },
             {
-              "id": "F2.0–F16 in 1/3 EV steps"
+              "id": "F2.0\u2013F16 in 1/3 EV steps"
             }
           ]
         }
@@ -116,27 +138,19 @@
       "name": "Battery-chamber cover latch",
       "location": "bottom",
       "manual_page": 12,
-      "short_name": "COVER",
       "assignable": false,
       "pushable": false,
       "default_function": "Slide to open or close the battery-chamber cover.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "battery_latch": {
       "name": "Battery latch",
       "location": "bottom",
       "manual_page": 12,
-      "short_name": "BATTERY",
       "assignable": false,
       "pushable": false,
       "default_function": "Press to the side to release the battery.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "command_control": {
       "name": "Command control",
@@ -148,8 +162,26 @@
       "default_function": "Press left or right to adjust exposure settings; press the center to magnify the focus area when focus check is enabled.",
       "mechanical": false,
       "behavior": {
-        "kind": "rocker"
-      }
+        "kind": "rocker",
+        "decrease": {
+          "kind": "debug_key",
+          "name": "CMD_LEFT"
+        },
+        "increase": {
+          "kind": "debug_key",
+          "name": "CMD_RIGHT"
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD_PUSH"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-13-0",
+        "controls-gpio-13-1",
+        "controls-gpio-13-2"
+      ],
+      "role": "command_control"
     },
     "command_dial": {
       "name": "Command dial",
@@ -163,36 +195,30 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
-        }
-      }
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "W_DIAL-"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "W_DIAL+"
+          }
+        },
+        "endless": true
+      },
+      "connection_ids": [
+        "controls-encoder-3-8-3-9"
+      ]
     },
     "diopter_adjustment_control": {
       "name": "Diopter adjustment control",
       "location": "rear",
       "manual_page": 19,
-      "short_name": "DIOPTER",
       "assignable": false,
       "pushable": false,
-      "positions": [
-        {
-          "id": "−2 to +1 m−1 (dpt)",
-          "label": "−2 to +1 m−1 (dpt)"
-        }
-      ],
       "default_function": "Adjust the viewfinder display to accommodate individual differences in vision.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "positions",
-          "positions": [
-            {
-              "id": "−2 to +1 m−1 (dpt)"
-            }
-          ]
-        }
-      }
+      "mechanical": true
     },
     "disp_back_button": {
       "name": "DISP (display)/BACK button",
@@ -204,8 +230,15 @@
       "default_function": "Change displayed indicators or return to the previous screen.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
+      },
+      "connection_ids": [
+        "controls-adc-7"
+      ]
     },
     "exposure_compensation_dial": {
       "name": "Exposure compensation dial",
@@ -216,8 +249,56 @@
       "pushable": false,
       "positions": [
         {
-          "id": "−2 EV to +2 EV in 1/3 EV increments",
-          "label": "−2 EV to +2 EV in 1/3 EV increments"
+          "id": "+2",
+          "label": "+2"
+        },
+        {
+          "id": "+5/3",
+          "label": "+5/3"
+        },
+        {
+          "id": "+4/3",
+          "label": "+4/3"
+        },
+        {
+          "id": "+1",
+          "label": "+1"
+        },
+        {
+          "id": "+2/3",
+          "label": "+2/3"
+        },
+        {
+          "id": "+1/3",
+          "label": "+1/3"
+        },
+        {
+          "id": "0",
+          "label": "0"
+        },
+        {
+          "id": "-1/3",
+          "label": "-1/3"
+        },
+        {
+          "id": "-2/3",
+          "label": "-2/3"
+        },
+        {
+          "id": "-1",
+          "label": "-1"
+        },
+        {
+          "id": "-4/3",
+          "label": "-4/3"
+        },
+        {
+          "id": "-5/3",
+          "label": "-5/3"
+        },
+        {
+          "id": "-2",
+          "label": "-2"
         }
       ],
       "default_function": "Adjust exposure compensation for bright, dark, or high-contrast subjects.",
@@ -228,11 +309,116 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "−2 EV to +2 EV in 1/3 EV increments"
+              "id": "+2",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV+2"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+5/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV+5/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+4/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV+4/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+1",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV+1"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+2/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV+2/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+1/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV+1/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "0",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-1/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV-1/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-2/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV-2/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-1",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV-1"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-4/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV-4/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-5/3",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV-5/3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-2",
+              "key": {
+                "kind": "debug_key",
+                "name": "EV-2"
+              },
+              "asserted": true
             }
           ]
-        }
-      }
+        },
+        "endless": false
+      },
+      "connection_ids": [
+        "controls-adc-4"
+      ]
     },
     "fn_button": {
       "name": "Fn (Function) button",
@@ -244,8 +430,15 @@
       "default_function": "ISO sensitivity; the setup menu can assign another listed function.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-2-13"
+      ]
     },
     "focus_mode_selector": {
       "name": "Focus mode selector",
@@ -274,16 +467,34 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S"
+            "id": "S",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_A"
+            },
+            "asserted": true
           },
           {
-            "id": "C"
+            "id": "C",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_C"
+            },
+            "asserted": true
           },
           {
-            "id": "M"
+            "id": "M",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_M"
+            },
+            "asserted": true
           }
         ]
-      }
+      },
+      "connection_ids": [
+        "controls-contacts-2-7-2-8"
+      ]
     },
     "focus_ring": {
       "name": "Focus ring",
@@ -305,17 +516,10 @@
       "name": "Front ring",
       "location": "lens",
       "manual_page": 101,
-      "short_name": "FRONT",
       "assignable": false,
       "pushable": false,
       "default_function": "Remove to attach the AR-X100 adapter ring for the lens hood or 49 mm filters.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "ring",
-        "motion": {
-          "kind": "steps"
-        }
-      }
+      "mechanical": true
     },
     "menu_ok_button": {
       "name": "MENU/OK button",
@@ -327,14 +531,24 @@
       "default_function": "Display menus and confirm the highlighted selection.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
+      },
+      "connection_ids": [
+        "controls-adc-7"
+      ]
     },
     "on_off_switch": {
       "name": "ON/OFF switch",
       "location": "top",
       "manual_page": 16,
       "face": "ON/OFF",
+      "connection_ids": [
+        "power"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -371,8 +585,15 @@
       "default_function": "Start playback; in playback, zoom in on the current picture.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-0-7"
+      ]
     },
     "raw_button": {
       "name": "RAW button",
@@ -384,8 +605,15 @@
       "default_function": "Temporarily toggle the RAW image-quality option for a single shot.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "RAW"
+        }
+      },
+      "connection_ids": [
+        "controls-adc-7"
+      ]
     },
     "shutter_button": {
       "name": "Shutter button",
@@ -399,10 +627,28 @@
       "behavior": {
         "kind": "shutter",
         "stages": {
-          "full_press": null,
-          "half_press": null
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
+          ],
+          "full_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            },
+            {
+              "kind": "debug_key",
+              "name": "S2"
+            }
+          ]
         }
-      }
+      },
+      "connection_ids": [
+        "controls-gpio-0-2",
+        "controls-gpio-0-3"
+      ]
     },
     "shutter_speed_dial": {
       "name": "Shutter speed dial",
@@ -413,48 +659,52 @@
       "pushable": false,
       "positions": [
         {
-          "id": "1/4000 s",
-          "label": "1/4000 s"
+          "id": "A",
+          "label": "A"
         },
         {
-          "id": "1/2000 s",
-          "label": "1/2000 s"
+          "id": "4000",
+          "label": "4000"
         },
         {
-          "id": "1/1000 s",
-          "label": "1/1000 s"
+          "id": "2000",
+          "label": "2000"
         },
         {
-          "id": "1/500 s",
-          "label": "1/500 s"
+          "id": "1000",
+          "label": "1000"
         },
         {
-          "id": "1/250 s",
-          "label": "1/250 s"
+          "id": "500",
+          "label": "500"
         },
         {
-          "id": "1/125 s",
-          "label": "1/125 s"
+          "id": "250",
+          "label": "250"
         },
         {
-          "id": "1/60 s",
-          "label": "1/60 s"
+          "id": "125",
+          "label": "125"
         },
         {
-          "id": "1/30 s",
-          "label": "1/30 s"
+          "id": "60",
+          "label": "60"
         },
         {
-          "id": "1/15 s",
-          "label": "1/15 s"
+          "id": "30",
+          "label": "30"
         },
         {
-          "id": "1/8 s",
-          "label": "1/8 s"
+          "id": "15",
+          "label": "15"
         },
         {
-          "id": "1/4 s",
-          "label": "1/4 s"
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "4",
+          "label": "4"
         },
         {
           "id": "T",
@@ -463,10 +713,6 @@
         {
           "id": "B",
           "label": "B"
-        },
-        {
-          "id": "A",
-          "label": "A"
         }
       ],
       "default_function": "Set shutter speed; A selects automatic shutter speed, T selects a timed exposure, and B selects bulb exposure.",
@@ -477,50 +723,124 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "1/4000 s"
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-A"
+              },
+              "asserted": true
             },
             {
-              "id": "1/2000 s"
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4000"
+              },
+              "asserted": true
             },
             {
-              "id": "1/1000 s"
+              "id": "2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2000"
+              },
+              "asserted": true
             },
             {
-              "id": "1/500 s"
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1000"
+              },
+              "asserted": true
             },
             {
-              "id": "1/250 s"
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/500"
+              },
+              "asserted": true
             },
             {
-              "id": "1/125 s"
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/250"
+              },
+              "asserted": true
             },
             {
-              "id": "1/60 s"
+              "id": "125",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/125"
+              },
+              "asserted": true
             },
             {
-              "id": "1/30 s"
+              "id": "60",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/60"
+              },
+              "asserted": true
             },
             {
-              "id": "1/15 s"
+              "id": "30",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/30"
+              },
+              "asserted": true
             },
             {
-              "id": "1/8 s"
+              "id": "15",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/15"
+              },
+              "asserted": true
             },
             {
-              "id": "1/4 s"
+              "id": "8",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8"
+              },
+              "asserted": true
             },
             {
-              "id": "T"
+              "id": "4",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4"
+              },
+              "asserted": true
             },
             {
-              "id": "B"
+              "id": "T",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-T"
+              },
+              "asserted": true
             },
             {
-              "id": "A"
+              "id": "B",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-B"
+              },
+              "asserted": true
             }
           ]
-        }
-      }
+        },
+        "endless": false
+      },
+      "connection_ids": [
+        "controls-adc-3"
+      ]
     },
     "view_mode_button": {
       "name": "VIEW MODE button",
@@ -532,8 +852,15 @@
       "default_function": "Choose automatic display selection, viewfinder only, or LCD monitor only.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "VIEW_MODE"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-2-11"
+      ]
     },
     "viewfinder_selector": {
       "name": "Viewfinder selector",
@@ -541,29 +868,51 @@
       "manual_page": 19,
       "short_name": "VIEW",
       "assignable": false,
-      "pushable": false,
-      "positions": [
-        {
-          "id": "OVF",
-          "label": "OVF"
-        },
-        {
-          "id": "EVF",
-          "label": "EVF"
-        }
-      ],
+      "pushable": true,
       "default_function": "Choose the optical or electronic viewfinder.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever",
-        "positions": [
-          {
-            "id": "OVF"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EVF_OVF"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-4-4"
+      ]
+    },
+    "selector": {
+      "name": "Command dial directions",
+      "location": "rear",
+      "manual_page": 4,
+      "short_name": "SELECTOR",
+      "connection_ids": [
+        "controls-adc-6"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "mechanical": false,
+      "behavior": {
+        "kind": "pad",
+        "directions": {
+          "up": {
+            "kind": "debug_key",
+            "name": "UP"
           },
-          {
-            "id": "EVF"
+          "down": {
+            "kind": "debug_key",
+            "name": "DOWN"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "LEFT"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "RIGHT"
           }
-        ]
+        }
       }
     }
   }

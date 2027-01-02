@@ -212,6 +212,50 @@ impl Room {
     }
 }
 
+/// Returns whether a contact-driver error is a recoverable scanner readiness or
+/// acknowledgment timeout that an interactive GUI loop should log and discard
+/// instead of terminating the emulator.
+fn is_recoverable_contact_error(error: &str) -> bool {
+    error.starts_with("physical contact scanner is not ready:")
+        || error.starts_with("physical contact acknowledgment timed out:")
+}
+
+fn recover_contact_error(
+    result: Result<(), String>,
+    discard: impl FnOnce() -> Option<String>,
+) -> Result<(), String> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if is_recoverable_contact_error(&error) => {
+            let discarded = discard();
+            eprintln!(
+                "fujimod-gui: ignoring stalled physical contact ({error}; discarded={discarded:?})"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn step_with_contact_recovery(run: &mut dyn Run) -> Result<(), String> {
+    let result = run.step();
+    recover_contact_error(result, || run.session_mut().discard_stalled_contact())
+}
+
+fn release_with_contact_recovery(run: &mut dyn Run, control: &str) -> Result<(), String> {
+    match run.session_mut().contact_input(control, None, true) {
+        Ok(()) => Ok(()),
+        Err(error) if is_recoverable_contact_error(&error) => {
+            let discarded = run.session_mut().discard_stalled_contact();
+            eprintln!(
+                "fujimod-gui: ignoring stalled physical contact release for {control} ({error}; discarded={discarded:?})"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Serve `run` in its room while its host is `open` (for a desktop window,
 /// [`crate::launch::Window::open`]); controllers joining and leaving do not end the run.
 pub fn serve<R: Run>(
@@ -220,6 +264,10 @@ pub fn serve<R: Run>(
     open: &mut dyn FnMut() -> bool,
 ) -> Result<Value, String> {
     let mut viewer = room.join(&mut || !open())?;
+    // Pace interactive GUI sessions at 1x real time by default so fast CPU
+    // backends (e.g. Dynarmic) do not race into camera auto-sleep or stretch
+    // short mouse clicks into multi-second guest holds.
+    viewer.real_time = Some((Instant::now(), run.session().board.now()));
     crate::log::serving(true);
     let served = (|| {
         while open() {
@@ -229,7 +277,7 @@ pub fn serve<R: Run>(
                 std::thread::sleep(Duration::from_millis(16));
                 continue;
             }
-            run.step()?;
+            step_with_contact_recovery(&mut run)?;
             let frames = run.frames()?;
             viewer.show(&frames)?;
             viewer.finish_step(&run);
@@ -483,10 +531,10 @@ impl Viewer {
         }
         self.min_press_ticks = run.ticks_per_second() * MIN_PRESS_MS / 1000;
         for control in self.releases.ready(run.session().board.now()) {
-            run.session_mut().contact_input(&control, None, true)?;
+            release_with_contact_recovery(run, &control)?;
         }
         for control in std::mem::take(&mut self.pending_releases) {
-            run.session_mut().contact_input(&control, None, true)?;
+            release_with_contact_recovery(run, &control)?;
         }
         for (id, mut socket) in std::mem::take(&mut self.joining) {
             match socket.try_receive() {
@@ -519,7 +567,7 @@ impl Viewer {
             self.leave(&id);
         }
         for control in std::mem::take(&mut self.pending_releases) {
-            run.session_mut().contact_input(&control, None, true)?;
+            release_with_contact_recovery(run, &control)?;
         }
         if !self.pending_positions.is_empty() && run.session().control_state().is_ok() {
             for (id, pos) in std::mem::take(&mut self.pending_positions) {

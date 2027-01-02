@@ -84,6 +84,9 @@ pub struct PeriodicIrq {
     /// Offset of each interrupt within its period, so several events of one period arrive in order.
     #[serde(default)]
     pub phase_ticks: u64,
+    /// Fire only while the retained word at this offset has one of these bits set.
+    #[serde(default)]
+    pub require: Option<Bits>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -130,7 +133,11 @@ impl RegisterStub {
         if options
             .irqs
             .iter()
-            .any(|i| i.period_ticks == 0 || i.phase_ticks >= i.period_ticks)
+            .any(|i| {
+                i.period_ticks == 0
+                    || i.phase_ticks >= i.period_ticks
+                    || i.require.is_some_and(|r| !inside(r.offset) || r.bits == 0)
+            })
         {
             return Err("register stub periodic interrupts need a period above their phase".into());
         }
@@ -147,6 +154,12 @@ impl RegisterStub {
     fn word_offset(&self, address: u64) -> Option<u32> {
         let offset = address.checked_sub(self.options.base)?;
         (offset < self.options.size).then_some((offset & !3) as u32)
+    }
+
+    fn irq_enabled(&self, irq: &PeriodicIrq) -> bool {
+        irq.require.is_none_or(|r| {
+            self.state.words.get(&r.offset).copied().unwrap_or(0) & r.bits != 0
+        })
     }
 
     fn apply(&self, offset: u32, value: u32) -> u32 {
@@ -207,6 +220,16 @@ impl Device for RegisterStub {
         let old = u64::from(self.state.words.get(&offset).copied().unwrap_or(0));
         let new = (old & !mask) | ((value << shift) & mask);
         self.state.words.insert(offset, new as u32);
+        let now = cx.now();
+        self.state.next_irq.resize(self.options.irqs.len(), None);
+        for (i, irq) in self.options.irqs.iter().enumerate() {
+            if !self.irq_enabled(irq) {
+                self.state.next_irq[i] = None;
+            } else if self.state.next_irq[i].is_none() {
+                self.state.next_irq[i] =
+                    Some(now - now % irq.period_ticks + irq.period_ticks + irq.phase_ticks);
+            }
+        }
         for (i, t) in self.options.triggers.iter().enumerate() {
             let required = t.require.is_none_or(|r| {
                 self.state.words.get(&r.offset).copied().unwrap_or(0) & r.bits != 0
@@ -222,13 +245,14 @@ impl Device for RegisterStub {
             .irqs
             .iter()
             .enumerate()
+            .filter(|(_, irq)| self.irq_enabled(irq))
             .map(|(i, irq)| {
                 self.state
                     .next_irq
                     .get(i)
                     .copied()
                     .flatten()
-                    .unwrap_or(now + irq.phase_ticks)
+                    .unwrap_or(now - now % irq.period_ticks + irq.period_ticks + irq.phase_ticks)
             })
             .chain(self.state.triggered.iter().map(|&(due, _)| due))
             .min()
@@ -261,6 +285,10 @@ impl Device for RegisterStub {
         }
         self.state.next_irq.resize(self.options.irqs.len(), None);
         for (i, irq) in self.options.irqs.clone().into_iter().enumerate() {
+            if !self.irq_enabled(&irq) {
+                self.state.next_irq[i] = None;
+                continue;
+            }
             let due = *self.state.next_irq[i]
                 .get_or_insert(now - now % irq.period_ticks + irq.period_ticks + irq.phase_ticks);
             if now < due {
@@ -357,6 +385,7 @@ mod tests {
                 line: InterruptLine::Core { core: 0, line: 35 },
                 period_ticks: 10,
                 phase_ticks: 10,
+                require: None,
             }],
             triggers: vec![],
         };
@@ -421,5 +450,62 @@ mod tests {
             triggers: vec![far],
         };
         assert!(RegisterStub::new(options).is_err());
+    }
+
+    #[test]
+    fn periodic_irq_respects_require_gate() {
+        use crate::test_host::{TestHost, advance, write};
+        let mut s = RegisterStub::new(Options {
+            base: 0x1000,
+            size: 0x100,
+            rules: vec![],
+            irqs: vec![
+                PeriodicIrq {
+                    line: InterruptLine::Core { core: 0, line: 35 },
+                    period_ticks: 100,
+                    phase_ticks: 0,
+                    require: Some(Bits {
+                        offset: 0xf8,
+                        bits: 2,
+                    }),
+                },
+                PeriodicIrq {
+                    line: InterruptLine::Core { core: 0, line: 33 },
+                    period_ticks: 100,
+                    phase_ticks: 50,
+                    require: Some(Bits {
+                        offset: 0xf8,
+                        bits: 1,
+                    }),
+                },
+            ],
+            triggers: vec![],
+        })
+        .unwrap();
+        let mut h = TestHost::new();
+        assert_eq!(s.next_deadline(0), None);
+        advance(&mut s, &mut h, 200);
+        assert!(h.irqs.is_empty());
+
+        h.now = 200;
+        write(&mut s, &mut h, 0x10f8, 2);
+        assert_eq!(s.next_deadline(200), Some(300));
+        advance(&mut s, &mut h, 300);
+        assert_eq!(h.irqs, vec![(0, 35)]);
+
+        h.now = 310;
+        write(&mut s, &mut h, 0x10f8, 3);
+        assert_eq!(s.next_deadline(310), Some(400));
+        advance(&mut s, &mut h, 400);
+        assert_eq!(h.irqs, vec![(0, 35), (0, 35)]);
+        assert_eq!(s.next_deadline(400), Some(450));
+        advance(&mut s, &mut h, 450);
+        assert_eq!(h.irqs, vec![(0, 35), (0, 35), (0, 33)]);
+
+        h.now = 460;
+        write(&mut s, &mut h, 0x10f8, 0);
+        assert_eq!(s.next_deadline(460), None);
+        advance(&mut s, &mut h, 800);
+        assert_eq!(h.irqs.len(), 3);
     }
 }

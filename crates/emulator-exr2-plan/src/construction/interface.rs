@@ -203,11 +203,13 @@ fn exr_command_gpu(_builder: Builder<'_>, model: Model) -> Result<Built, String>
     )))
 }
 
-fn exr_display_pipe(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
+fn exr_display_pipe(builder: Builder<'_>, model: Model) -> Result<Built, String> {
+    let Builder { resources, .. } = builder;
     let Model::ExrDisplayPipe {
         options,
         irq,
         layer_irq,
+        live_video,
     } = model
     else {
         return Err("constructor called for another model kind".into());
@@ -215,10 +217,17 @@ fn exr_display_pipe(_builder: Builder<'_>, model: Model) -> Result<Built, String
     for irq in [irq, layer_irq].into_iter().flatten() {
         line(irq)?;
     }
+    let live_video = live_video
+        .map(|name| resources.images()?.live_video(&name))
+        .transpose()?;
     Ok(Built::Device(Box::new(
         fujimod_emulator_devices::exr::display_pipe::DisplayPipe::new(
             options,
-            fujimod_emulator_devices::exr::display_pipe::Wiring { irq, layer_irq },
+            fujimod_emulator_devices::exr::display_pipe::Wiring {
+                irq,
+                layer_irq,
+                live_video,
+            },
         )?,
     )))
 }

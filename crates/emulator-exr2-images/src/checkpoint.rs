@@ -249,7 +249,7 @@ fn readable_wire(saved: &Checkpoint) -> Result<serde_json::Value, String> {
         "phase-edges" => json!(saved.decode::<[Option<FrameEdge>; 2]>("phase-edges")?),
         "output-channels" => {
             let channels: isp::output_channels::Channels = saved.decode("output-channels")?;
-            isp::output_channels::OutputChannels(Arc::new(Mutex::new(channels))).fingerprint()
+            isp::output_channels::OutputChannels::from_channels(channels).fingerprint()
         }
         _ => saved.state(),
     })

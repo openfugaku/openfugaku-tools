@@ -664,6 +664,30 @@ impl Driver {
         }
         Ok(())
     }
+    /// Discard a single timed-out contact transition (`active` or `pending.front()`)
+    /// so an interactive host (such as the desktop GUI) can recover from an unready
+    /// firmware contact scanner without crashing the session.
+    pub fn discard_stalled(&mut self, now: u64) -> Option<String> {
+        if let Some(active) = &self.active
+            && now.saturating_sub(active.started) > self.spec.max_phase_ticks
+        {
+            let active = self.active.take().unwrap();
+            if !self.pending.iter().any(|t| t.id == active.id) {
+                self.requested.remove(&active.id);
+            }
+            return Some(format!("{} {}", active.id, active.position));
+        }
+        if let Some(next) = self.pending.front()
+            && now.saturating_sub(next.started) > self.spec.max_phase_ticks
+        {
+            let next = self.pending.pop_front().unwrap();
+            if !self.pending.iter().any(|t| t.id == next.id) {
+                self.requested.remove(&next.id);
+            }
+            return Some(format!("{} {}", next.id, next.position));
+        }
+        None
+    }
     pub fn state(&self) -> QueueState {
         QueueState {
             pending: self.pending.len(),
@@ -762,6 +786,13 @@ impl Session {
             result?;
         }
         Ok(())
+    }
+    /// Discard a single timed-out contact transition from the contact driver.
+    pub fn discard_stalled_contact(&mut self) -> Option<String> {
+        let now = self.board.now();
+        self.contact_driver
+            .as_mut()
+            .and_then(|driver| driver.discard_stalled(now))
     }
     /// Reuse the runtime scheduler, sampling contact acknowledgments at their
     /// declared guest-time boundaries without replenishing the caller's budget.

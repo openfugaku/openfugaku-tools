@@ -13,6 +13,7 @@ pub fn register() {
 fn exr2() -> Constructors {
     let mut constructors = Constructors::default();
     register_interface_models(&mut constructors);
+    fujimod_emulator_image_exr::construct::register(&mut constructors);
     fujimod_emulator_exr2_audio::construct::register(&mut constructors);
     fujimod_emulator_exr2_boot_serial::construct::register(&mut constructors);
     fujimod_emulator_exr2_codecs::construct::register(&mut constructors);

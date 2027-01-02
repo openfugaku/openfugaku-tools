@@ -356,3 +356,45 @@ fn xp4_display_channels_declare_the_same_plane_layouts() {
         "XP4 retimes either display channel with the same plane packings"
     );
 }
+
+#[test]
+fn x100_wires_exr_image_engines_and_syncs_live_frames_to_exr_sensor_control() {
+    let value = body_value("x100");
+    let board = &value["hardware"]["board"];
+    let nodes = board["construction"]["nodes"].as_array().unwrap();
+    let find = |name: &str| {
+        nodes
+            .iter()
+            .find(|n| n["name"] == name)
+            .unwrap_or_else(|| panic!("missing x100 node {name}"))
+    };
+    let live_frames = find("live_frames");
+    assert_eq!(live_frames["model"]["kind"], "external-frames");
+    assert_eq!(
+        live_frames["model"]["phase_edges"],
+        "capture_19_phase_edges"
+    );
+    assert!(
+        live_frames["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d == "exr_sensor_control"),
+        "live_frames must depend on exr_sensor_control"
+    );
+    assert_eq!(find("exr_sensor_control")["model"]["kind"], "exr-sensor-control");
+    assert_eq!(find("exr_resizer")["model"]["kind"], "exr-resizer");
+    assert_eq!(find("exr_still_raw")["model"]["kind"], "exr-still-engine");
+    assert_eq!(find("exr_still_color")["model"]["kind"], "exr-still-engine");
+    assert_eq!(find("exr_pro_jpeg")["model"]["kind"], "exr-pro-jpeg");
+    assert_eq!(
+        board["native_device_inputs"]["live_frames"]["phase_source"],
+        0
+    );
+    let adc_inputs = board["native_device_inputs"]["adc"]["inputs"]
+        .as_array()
+        .unwrap();
+    assert_eq!(adc_inputs[6], 0);
+    assert_eq!(adc_inputs[7], 0);
+    body("x100").validate("x100").unwrap();
+}

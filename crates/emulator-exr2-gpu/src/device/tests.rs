@@ -68,6 +68,7 @@ fn setup_with_options(options: Options) -> (VectorGpu, Ram, [irq::InterruptContr
                 arbitration: irq::Arbitration::Unique,
                 edge_latch: irq::EdgeLatch::Always,
                 level_edges: irq::LevelEdges::Ignored,
+                    default_software_priority: None,
             },
             irq::Wiring {
                 base: 0xfffb3000 + c as u64 * 4096,

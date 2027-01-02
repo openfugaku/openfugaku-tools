@@ -120,6 +120,7 @@ mod tests {
                     arbitration: irq::Arbitration::Unique,
                     edge_latch: irq::EdgeLatch::Always,
                     level_edges: irq::LevelEdges::Ignored,
+                    default_software_priority: None,
                 },
                 irq::Wiring {
                     base: 0x1000,

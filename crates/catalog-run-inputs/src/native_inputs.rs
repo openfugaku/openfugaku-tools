@@ -18,7 +18,7 @@ pub enum RegisterJobCompletion {
     HoldIrqUntilReset,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", deny_unknown_fields)]
 #[cfg_attr(
@@ -133,6 +133,22 @@ pub enum RunNativeDeviceInputs {
     JpegEncoder(NativeStillStageInputs),
     #[serde(rename = "jpeg-decoder")]
     JpegDecoder(NativeStillStageInputs),
+    #[serde(rename = "exr-adc")]
+    ExrAdc(NativeExrAdcInputs),
+    #[serde(rename = "exr-command-gpu")]
+    ExrCommandGpu(NativeExrCommandGpuInputs),
+    #[serde(rename = "exr-display-pipe")]
+    ExrDisplayPipe(NativeExrDisplayPipeInputs),
+    #[serde(rename = "exr-sensor-control")]
+    ExrSensorControl(NativeExrSensorControlInputs),
+    #[serde(rename = "exr-resizer")]
+    ExrResizer(NativeExrResizerInputs),
+    #[serde(rename = "exr-still-engine")]
+    ExrStillEngine(NativeExrStillEngineInputs),
+    #[serde(rename = "exr-pro-jpeg")]
+    ExrProJpeg(NativeExrProJpegInputs),
+    #[serde(rename = "register-stub")]
+    RegisterStub(NativeRegisterStubInputs),
 }
 
 /// Window analysis arithmetic and its time per window.
@@ -286,6 +302,32 @@ pub enum NativeExr2InterruptControllerInputsArbitration {
     ActiveBitmap,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum NativeExr2InterruptControllerEdgeLatch {
+    Always,
+    Enabled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum NativeExr2InterruptControllerLevelEdges {
+    Ignored,
+    Configured,
+}
+
 /// Declared NativeExr2InterruptControllerInputs startup inputs and execution limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -297,6 +339,12 @@ pub enum NativeExr2InterruptControllerInputsArbitration {
 )]
 pub struct NativeExr2InterruptControllerInputs {
     pub arbitration: NativeExr2InterruptControllerInputsArbitration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_latch: Option<NativeExr2InterruptControllerEdgeLatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level_edges: Option<NativeExr2InterruptControllerLevelEdges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_software_priority: Option<u8>,
 }
 
 /// Declared NativeExr2SystemTimersInputs startup inputs and execution limits.
@@ -364,6 +412,8 @@ pub struct NativeGpioInputsOutputLevelsItem {
 )]
 pub struct NativeGpioInputs {
     pub input_levels: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high_port_input_levels: Option<[u32; 2]>,
     pub output_levels: Vec<NativeGpioInputsOutputLevelsItem>,
 }
 
@@ -423,6 +473,8 @@ pub struct NativeResetInputs {}
 pub struct NativeClocksInputs {
     pub output_settle_ticks: u64,
     pub reset_ready: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub divider_ready_bit28: bool,
 }
 
 /// Declared NativeBlock98000Inputs startup inputs and execution limits.
@@ -479,6 +531,20 @@ pub enum NativeStatisticsInputsClock {
     Throughput { bytes_per_tick: u64 },
 }
 
+/// Mode layout for the statistics engine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum NativeStatisticsInputsModeLayout {
+    Exr2,
+    ExrPro,
+}
+
 /// Declared NativeStatisticsInputs startup inputs and execution limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -505,6 +571,21 @@ pub struct NativeStatisticsInputs {
     /// Statistics throughput.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixels_per_tick: Option<u64>,
+    /// Control window base address override (defaults to EXR2 0xfff18000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<u64>,
+    /// Parameter window base address override (defaults to EXR2 0xfff28000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_base: Option<u64>,
+    /// Statistics IRQ line override (defaults to EXR2 0x2e).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub irq: Option<u32>,
+    /// Register mode layout override (defaults to EXR2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_layout: Option<NativeStatisticsInputsModeLayout>,
+    /// 14-bit level of the sensor's dark columns, measured beside a computed color bank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_level: Option<u16>,
 }
 
 /// How an output channel paces its frames: a fixed time per frame or a
@@ -653,6 +734,8 @@ pub struct NativeSdioHostInputs {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct NativeNandInputs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<u64>,
     pub erase_ticks: u64,
 }
 
@@ -845,6 +928,21 @@ pub struct NativeSerialAudioTransmitterInputs {
     pub minimum_ticks: u64,
 }
 
+/// Additional per-core IRQ line raised by an interval timer channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExr2PulseMirroredIrq {
+    pub channel: u8,
+    pub core: usize,
+    pub line: u32,
+}
+
 /// Declared NativeExr2PulseInputs startup inputs and execution limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -857,12 +955,328 @@ pub struct NativeSerialAudioTransmitterInputs {
 pub struct NativeExr2PulseInputs {
     pub counter_channels: Vec<u64>,
     pub timer_channels: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub one_shot_channels: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counter_readback_channels: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub free_running_channels: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrored_irqs: Vec<NativeExr2PulseMirroredIrq>,
     pub quadrature: bool,
     pub initial_phase: u64,
     pub capture_channel: Option<u64>,
     /// Channel clock counts per guest tick (1 when absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts_per_tick: Option<u64>,
+}
+
+/// Interrupt line selector matching emulator_devices::bus::InterruptLine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum NativeInterruptLine {
+    Core { core: usize, line: u32 },
+    Shared(u32),
+}
+
+/// Declared EXR ADC startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrAdcInputs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_irq: Option<NativeInterruptLine>,
+    pub start_ticks: u64,
+    pub inputs: Vec<u16>,
+}
+
+/// Declared EXR command GPU startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrCommandGpuInputs {
+    pub base: u64,
+    pub ticks_per_word: u64,
+    pub setup_ticks: u64,
+    #[serde(default)]
+    pub record_lists: usize,
+    #[serde(default)]
+    pub render: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub render_registers: Vec<(u32, u32)>,
+}
+
+/// Declared EXR display pipe startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrDisplayPipeInputs {
+    pub base: u64,
+    pub reset_ticks: u64,
+    pub active_ticks: u64,
+    pub blank_ticks: u64,
+}
+
+/// One register-stub read rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeRegisterStubRule {
+    pub offset: u32,
+    #[serde(default)]
+    pub set: u32,
+    #[serde(default)]
+    pub clear: u32,
+    #[serde(default)]
+    pub stride: u32,
+    #[serde(default = "register_stub_one")]
+    pub count: u32,
+}
+
+fn register_stub_one() -> u32 {
+    1
+}
+
+/// One register-stub bit pair.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeRegisterStubBits {
+    pub offset: u32,
+    pub bits: u32,
+}
+
+/// One register-stub periodic IRQ.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeRegisterStubPeriodicIrq {
+    pub line: NativeInterruptLine,
+    pub period_ticks: u64,
+    #[serde(default)]
+    pub phase_ticks: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require: Option<NativeRegisterStubBits>,
+}
+
+/// One register-stub write-triggered IRQ.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeRegisterStubWriteTrigger {
+    pub offset: u32,
+    pub mask: u32,
+    pub line: NativeInterruptLine,
+    pub delay_ticks: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require: Option<NativeRegisterStubBits>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub latch: Vec<NativeRegisterStubBits>,
+}
+
+/// Declared register-stub startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeRegisterStubInputs {
+    pub base: u64,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<NativeRegisterStubRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub irqs: Vec<NativeRegisterStubPeriodicIrq>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<NativeRegisterStubWriteTrigger>,
+}
+
+/// Sync interrupt in an EXR sensor-control frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrSensorSync {
+    pub line: NativeInterruptLine,
+    pub per_mille: u64,
+}
+
+/// Sensor register map for `exr-sensor-control`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrSensorRegisters {
+    pub address: u8,
+    pub shutter: u8,
+    pub gains: [u8; 4],
+    pub gain_full: u16,
+}
+
+/// Still readout options for `exr-sensor-control`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrSensorStill {
+    pub width: usize,
+    pub height: usize,
+    pub cfa: [u8; 4],
+    #[serde(default)]
+    pub black: u16,
+    pub completion_ticks: u64,
+    pub line: NativeInterruptLine,
+    pub closing_delay_seconds: f64,
+}
+
+/// Declared `exr-sensor-control` startup inputs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrSensorControlInputs {
+    pub registers: NativeRegisterStubInputs,
+    pub pixel_clock_hz: u64,
+    pub ticks_per_second: u64,
+    pub idle_frame_ticks: u64,
+    pub sync: Vec<NativeExrSensorSync>,
+    pub sensor: NativeExrSensorRegisters,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still: Option<NativeExrSensorStill>,
+}
+
+/// Declared `exr-resizer` startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrResizerInputs {
+    pub base: u64,
+    pub completion_ticks: u64,
+}
+
+/// Still engine kind (`raw` or `color`) for `exr-still-engine`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum NativeExrStillEngineKind {
+    Raw,
+    Color,
+}
+
+/// Declared `exr-still-engine` startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrStillEngineInputs {
+    pub registers: NativeRegisterStubInputs,
+    pub engine: NativeExrStillEngineKind,
+    pub parameters: u64,
+    pub cfa: [u8; 4],
+}
+
+/// Core/line IRQ route for `exr-pro-jpeg`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeIrqRoute {
+    pub core: usize,
+    pub line: u32,
+}
+
+/// Declared `exr-pro-jpeg` startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeExrProJpegInputs {
+    pub codec_base: u64,
+    pub dma_base: u64,
+    pub codec_irq: NativeIrqRoute,
+    pub dma_irq: NativeIrqRoute,
+    pub completion_ticks: u64,
 }
 
 /// Declared NativeFe80ProcessingInputs startup inputs and execution limits.
@@ -1020,6 +1434,19 @@ pub struct NativeBlock11000InputsControlMode {
     pub clear_bit0_ack: NativeBlock11000InputsControlModeClearbit0ack,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum NativeBlock11000Layout {
+    Exr2,
+    Exr,
+}
+
 /// Declared NativeBlock11000Inputs startup inputs and execution limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1031,6 +1458,8 @@ pub struct NativeBlock11000InputsControlMode {
 )]
 pub struct NativeBlock11000Inputs {
     pub control_mode: NativeBlock11000InputsControlMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<NativeBlock11000Layout>,
 }
 
 /// Declared NativeParametersInputs startup inputs and execution limits.
@@ -1650,4 +2079,67 @@ pub struct FocusImagingOptics {
     pub pulses_per_radius: u64,
     /// Declared target position.
     pub target_position: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statistics_inputs_round_trip_exr_pro_overrides() {
+        let json = serde_json::json!({
+            "kind": "statistics",
+            "clock": { "kind": "fixed", "ticks": 1024 },
+            "ack_ticks": 2,
+            "stop_ticks": 2,
+            "histogram": true,
+            "external_statistics": false,
+            "diagnostic_reads": true,
+            "base": 0xfff22000u64,
+            "parameter_base": 0xfff34000u64,
+            "irq": 39,
+            "mode_layout": "exr-pro"
+        });
+        let parsed: RunNativeDeviceInputs = serde_json::from_value(json.clone()).unwrap();
+        match &parsed {
+            RunNativeDeviceInputs::Statistics(s) => {
+                assert_eq!(s.base, Some(0xfff22000));
+                assert_eq!(s.parameter_base, Some(0xfff34000));
+                assert_eq!(s.irq, Some(39));
+                assert_eq!(s.mode_layout, Some(NativeStatisticsInputsModeLayout::ExrPro));
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(serialized, json);
+    }
+
+    #[test]
+    fn statistics_inputs_omit_absent_optional_overrides() {
+        let json = serde_json::json!({
+            "kind": "statistics",
+            "clock": { "kind": "fixed", "ticks": 1024 },
+            "ack_ticks": 2,
+            "stop_ticks": 2,
+            "histogram": true,
+            "external_statistics": false,
+            "diagnostic_reads": true
+        });
+        let parsed: RunNativeDeviceInputs = serde_json::from_value(json).unwrap();
+        match &parsed {
+            RunNativeDeviceInputs::Statistics(s) => {
+                assert_eq!(s.base, None);
+                assert_eq!(s.parameter_base, None);
+                assert_eq!(s.irq, None);
+                assert_eq!(s.mode_layout, None);
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        let obj = serialized.as_object().unwrap();
+        assert!(!obj.contains_key("base"));
+        assert!(!obj.contains_key("parameter_base"));
+        assert!(!obj.contains_key("irq"));
+        assert!(!obj.contains_key("mode_layout"));
+    }
 }

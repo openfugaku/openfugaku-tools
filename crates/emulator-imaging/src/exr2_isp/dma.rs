@@ -271,6 +271,9 @@ impl Transfer {
     pub fn deadline(&self) -> Option<u64> {
         self.deadline
     }
+    pub fn raster(&self) -> Option<Raster> {
+        self.layout().0
+    }
     pub fn ready(&self, now: u64) -> bool {
         self.deadline.is_some_and(|at| now >= at)
     }

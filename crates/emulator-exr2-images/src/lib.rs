@@ -432,6 +432,15 @@ impl ImageResources for Images {
             }),
         }))))
     }
+    fn live_video(
+        &self,
+        name: &str,
+    ) -> Result<fujimod_emulator_devices::exr::display_pipe::LiveVideoHandle, String> {
+        match self.wires.get(name) {
+            Some(ImageWire::OutputChannels(channels)) => Ok(channels.live_video()),
+            _ => Err(format!("{name} is not an output-channels image wire")),
+        }
+    }
 }
 
 /// A sensor input's captured frames.

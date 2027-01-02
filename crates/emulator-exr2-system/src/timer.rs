@@ -1104,6 +1104,7 @@ mod tests {
                     arbitration: Arbitration::ActiveBitmap,
                     edge_latch: fujimod_emulator_devices::exr2::irq::EdgeLatch::Always,
                     level_edges: fujimod_emulator_devices::exr2::irq::LevelEdges::Ignored,
+                    default_software_priority: None,
                 },
                 IrqWiring {
                     base,

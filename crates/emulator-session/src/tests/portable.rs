@@ -545,3 +545,120 @@ fn a_session_without_connected_controls_adopts_the_snapshots_contacts() {
     let connected = session();
     assert!(connected.import_snapshot(&bare).is_err());
 }
+
+#[test]
+fn unready_view_mode_button_times_out_strictly_and_recovers_via_discard_stalled_contact() {
+    let mut session = card_session();
+    session
+        .board
+        .write_register(0, Register::Pstate, 0xd3)
+        .unwrap();
+    session.board.write_register(0, Register::Pc, 0).unwrap();
+    session
+        .board
+        .write_physical(0, &[1, 0, 0x80, 0xe2, 0xfd, 0xff, 0xff, 0xea])
+        .unwrap();
+    // Leave 0x201 as 0 so `ready` (expecting 1) never matches.
+    session.board.write_physical(0x201, &[0]).unwrap();
+    session
+        .configure_controls(Spec {
+            controls: vec![Control {
+                id: "view_mode_button".into(),
+                label: "VIEW MODE".into(),
+                kind: "button".into(),
+                positions: vec!["released".into(), "pressed".into()],
+                initial: "released".into(),
+                unavailable: None,
+            }],
+            circuits: vec![Circuit {
+                controls: vec!["view_mode_button".into()],
+                cases: [("released", 1023), ("pressed", 21)]
+                    .into_iter()
+                    .map(|(position, value)| Case {
+                        positions: vec![position.into()],
+                        signals: vec![Signal::Analog {
+                            node: "adc".into(),
+                            channel: 8,
+                            value,
+                        }],
+                    })
+                    .collect(),
+            }],
+        })
+        .unwrap();
+    session
+        .configure_contact_driver(DriverSpec {
+            poll_ticks: 4,
+            max_phase_ticks: 8,
+            catalog: vec![ControlInput {
+                id: "view_mode_button".into(),
+                label: "VIEW MODE".into(),
+                kind: "button".into(),
+                supported: true,
+                unavailable: None,
+                positions: None,
+                initial: None,
+                power_on_position: None,
+                relative: None,
+                width: None,
+                height: None,
+                stages: None,
+            }],
+            actuators: vec![Actuator {
+                id: "view_mode_button".into(),
+                momentary: true,
+                states: vec![
+                    Pose {
+                        position: "released".into(),
+                        ready: vec![Check {
+                            address: 0x201,
+                            bytes: vec![1],
+                            pointer: None,
+                        }],
+                        expected: vec![Check {
+                            address: 0x202,
+                            bytes: vec![0],
+                            pointer: None,
+                        }],
+                        hold_ticks: 0,
+                    },
+                    Pose {
+                        position: "pressed".into(),
+                        ready: vec![Check {
+                            address: 0x201,
+                            bytes: vec![1],
+                            pointer: None,
+                        }],
+                        expected: vec![Check {
+                            address: 0x202,
+                            bytes: vec![1],
+                            pointer: None,
+                        }],
+                        hold_ticks: 0,
+                    },
+                ],
+            }],
+            interfaces: vec![],
+        })
+        .unwrap();
+
+    session
+        .contact_input("view_mode_button", None, false)
+        .unwrap();
+    let err = session
+        .run_with_limits(400, 8, None, None)
+        .expect_err("strict run_with_limits must report unready scanner");
+    assert_eq!(err, "physical contact scanner is not ready: view_mode_button");
+
+    // Interactive hosts (such as GUI) recover by discarding the stalled transition.
+    assert_eq!(
+        session.discard_stalled_contact().as_deref(),
+        Some("view_mode_button pressed")
+    );
+    assert!(session.discard_stalled_contact().is_none());
+    session.run_with_limits(40, 8, None, None).unwrap();
+    // A subsequent release after discarding the unapplied press is a clean no-op.
+    session
+        .contact_input("view_mode_button", None, true)
+        .unwrap();
+}

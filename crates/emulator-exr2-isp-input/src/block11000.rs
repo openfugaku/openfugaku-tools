@@ -4,7 +4,7 @@
 //! clear-bit acknowledgment models only a delayed control 3-to-2 response;
 //! it does not represent an image engine, DMA transfer or interrupt.
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_imaging::exr2_isp::options::block11000::{ControlMode, Options};
+use fujimod_emulator_imaging::exr2_isp::options::block11000::{ControlMode, Layout, Options};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -57,11 +57,14 @@ const CONFIG_MASKS: &[(u16, u32)] = &[
     (0xb4, 0x00777777),
 ];
 const READABLE: &[u16] = &[0x00, 0x98, 0x9c, 0xa0, 0xa4, 0xa8, 0xac];
+const EXR_READABLE: &[u16] = &[0x00, 0x48, 0x4c, 0x98, 0x9c, 0xa0, 0xa4, 0xa8, 0xac];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct State {
     registers: BTreeMap<u16, u32>,
     mode: ControlMode,
+    #[serde(default)]
+    layout: Layout,
     generation: u64,
     deadline: Option<u64>,
 }
@@ -81,6 +84,7 @@ impl Block11000 {
             state: State {
                 registers: BTreeMap::from([(0, 0)]),
                 mode,
+                layout: options.layout,
                 generation: 0,
                 deadline: None,
             },
@@ -102,10 +106,27 @@ impl Block11000 {
         Some(offset)
     }
 
-    fn mask(offset: u16) -> Option<u32> {
+    fn mask(layout: Layout, offset: u16) -> Option<u32> {
+        if layout == Layout::Exr && offset == 0x04 {
+            return Some(0x31bfbfff);
+        }
         CONFIG_MASKS
             .iter()
             .find_map(|(known, mask)| (*known == offset).then_some(*mask))
+    }
+
+    fn is_readable(layout: Layout, offset: u16) -> bool {
+        match layout {
+            Layout::Exr2 => READABLE.contains(&offset),
+            Layout::Exr => EXR_READABLE.contains(&offset),
+        }
+    }
+
+    fn valid_control_value(layout: Layout, value: u32) -> bool {
+        match layout {
+            Layout::Exr2 => matches!(value, 0 | 1 | 2 | 3 | 0x10 | 0x11 | 0x13),
+            Layout::Exr => value <= 0x1f,
+        }
     }
 
     fn advance(&mut self, cx: &mut Cx<'_>) {
@@ -115,7 +136,11 @@ impl Block11000 {
             .is_some_and(|deadline| deadline <= cx.now())
         {
             self.state.deadline = None;
-            self.state.registers.insert(0, 3);
+            let next = match self.state.layout {
+                Layout::Exr2 => 3,
+                Layout::Exr => self.state.registers.get(&0).copied().unwrap_or(0) | 1,
+            };
+            self.state.registers.insert(0, next);
         }
     }
 
@@ -123,16 +148,24 @@ impl Block11000 {
         let valid_mode = !matches!(state.mode, ControlMode::ClearBit0Ack { delay_ticks: 0 });
         let valid_registers = state.registers.iter().all(|(offset, value)| {
             if *offset == 0 {
-                matches!(*value, 0 | 1 | 2 | 3 | 0x10 | 0x11 | 0x13)
+                Self::valid_control_value(state.layout, *value)
             } else {
-                Self::mask(*offset).is_some_and(|mask| value & !mask == 0)
+                Self::mask(state.layout, *offset).is_some_and(|mask| value & !mask == 0)
             }
         });
+        let valid_pending = match state.layout {
+            Layout::Exr2 => state.registers.get(&0).copied() == Some(2),
+            Layout::Exr => state
+                .registers
+                .get(&0)
+                .copied()
+                .is_some_and(|v| v & 1 == 0),
+        };
         valid_mode
             && valid_registers
             && (state.deadline.is_none()
                 || matches!(state.mode, ControlMode::ClearBit0Ack { .. })
-                    && state.registers.get(&0).copied() == Some(2)
+                    && valid_pending
                     && state.generation != 0)
     }
 }
@@ -159,7 +192,7 @@ impl Device for Block11000 {
             cx.unmodeled();
             return 0;
         };
-        if !READABLE.contains(&offset) {
+        if !Self::is_readable(self.state.layout, offset) {
             cx.fail("no proven readable auxiliary configuration field");
             return 0;
         }
@@ -180,11 +213,13 @@ impl Device for Block11000 {
             return;
         }
         self.advance(cx);
-        if self.state.deadline.is_some() {
+        let value = value as u32;
+        if self.state.deadline.is_some()
+            && !(self.state.layout == Layout::Exr && offset == 0x48 && value == 0)
+        {
             cx.fail("auxiliary configuration mutation during pending control acknowledgment");
             return;
         }
-        let value = value as u32;
         if matches!(offset, 0xa0 | 0xa4) {
             if value != STROBE_VALUE {
                 cx.fail("only the declared auxiliary acknowledgment strobe is supported");
@@ -193,35 +228,69 @@ impl Device for Block11000 {
         }
         let old = self.state.registers.get(&offset).copied().unwrap_or(0);
         if offset == 0 {
-            if !matches!(value, 0 | 1 | 2 | 3 | 0x10 | 0x11 | 0x13) {
+            if !Self::valid_control_value(self.state.layout, value) {
                 cx.fail("unknown auxiliary control command");
                 return;
             }
-            if old & 1 != 0 && value & 1 == 0 {
-                let ControlMode::ClearBit0Ack { delay_ticks } = self.state.mode else {
-                    cx.fail("auxiliary clear-bit0/poll-bit0 response is not modeled");
-                    return;
-                };
-                if old != 3 || value != 2 {
-                    cx.fail("only the exact auxiliary control 3-to-2 request is modeled");
-                    return;
+            match self.state.layout {
+                Layout::Exr2 => {
+                    if old & 1 != 0 && value & 1 == 0 {
+                        let ControlMode::ClearBit0Ack { delay_ticks } = self.state.mode else {
+                            cx.fail("auxiliary clear-bit0/poll-bit0 response is not modeled");
+                            return;
+                        };
+                        if old != 3 || value != 2 {
+                            cx.fail("only the exact auxiliary control 3-to-2 request is modeled");
+                            return;
+                        }
+                        let Some(deadline) = cx.now().checked_add(delay_ticks) else {
+                            cx.fail("auxiliary control acknowledgment deadline overflow");
+                            return;
+                        };
+                        let Some(generation) = self.state.generation.checked_add(1) else {
+                            cx.fail("auxiliary control acknowledgment generation overflow");
+                            return;
+                        };
+                        self.state.generation = generation;
+                        self.state.deadline = Some(deadline);
+                        self.state.registers.insert(0, value);
+                        cx.schedule(deadline, self.state.generation);
+                        return;
+                    }
                 }
-                let Some(deadline) = cx.now().checked_add(delay_ticks) else {
-                    cx.fail("auxiliary control acknowledgment deadline overflow");
-                    return;
-                };
-                let Some(generation) = self.state.generation.checked_add(1) else {
-                    cx.fail("auxiliary control acknowledgment generation overflow");
-                    return;
-                };
-                self.state.generation = generation;
-                self.state.deadline = Some(deadline);
-                self.state.registers.insert(0, value);
-                cx.schedule(deadline, self.state.generation);
-                return;
+                Layout::Exr => {
+                    if value & 1 == 0 {
+                        match self.state.mode {
+                            ControlMode::ClearBit0Ack { delay_ticks } => {
+                                let Some(deadline) = cx.now().checked_add(delay_ticks) else {
+                                    cx.fail("auxiliary control acknowledgment deadline overflow");
+                                    return;
+                                };
+                                let Some(generation) = self.state.generation.checked_add(1) else {
+                                    cx.fail("auxiliary control acknowledgment generation overflow");
+                                    return;
+                                };
+                                self.state.generation = generation;
+                                self.state.deadline = Some(deadline);
+                                self.state.registers.insert(0, value);
+                                cx.schedule(deadline, self.state.generation);
+                                return;
+                            }
+                            ControlMode::RegisterOnly => {
+                                if old & 1 != 0 {
+                                    cx.fail(
+                                        "auxiliary clear-bit0/poll-bit0 response is not modeled",
+                                    );
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
-            let mask = Self::mask(offset).expect("known configuration offset has a mask");
+            let mask = Self::mask(self.state.layout, offset)
+                .expect("known configuration offset has a mask");
             if value & !mask != 0 {
                 cx.fail("unknown auxiliary configuration bits");
                 return;
@@ -336,6 +405,7 @@ mod tests {
     fn typed_ack_mode_schedules_only_the_exact_control_transition() {
         let mut model = Block11000::new(Options {
             control_mode: ControlMode::ClearBit0Ack { delay_ticks: 3 },
+            layout: Layout::Exr2,
         })
         .unwrap();
         let mut host = Clock {
@@ -367,5 +437,27 @@ mod tests {
         assert!(restored
             .restore(&serde_json::json!({"registers":{"0":2048}, "mode":"RegisterOnly", "generation":0, "deadline":null}))
             .is_err());
+    }
+
+    #[test]
+    fn exr_layout_enables_48_4c_reads_while_exr2_default_refuses_them() {
+        let mut exr2 = Block11000::default();
+        let mut host = Clock::default();
+        assert!(read(&mut exr2, &mut host, 0x48).1.is_some());
+        assert!(read(&mut exr2, &mut host, 0x4c).1.is_some());
+        assert!(write(&mut exr2, &mut host, 0x04, 0x0000_8000).is_some());
+
+        let mut exr = Block11000::new(Options {
+            control_mode: ControlMode::ClearBit0Ack { delay_ticks: 3 },
+            layout: Layout::Exr,
+        })
+        .unwrap();
+        assert_eq!(read(&mut exr, &mut host, 0x48), (0, None));
+        assert_eq!(read(&mut exr, &mut host, 0x4c), (0, None));
+        assert_eq!(write(&mut exr, &mut host, 0x48, 0x1234_5678), None);
+        assert_eq!(write(&mut exr, &mut host, 0x4c, 0x9abc_def0), None);
+        assert_eq!(read(&mut exr, &mut host, 0x48), (0x1234_5678, None));
+        assert_eq!(read(&mut exr, &mut host, 0x4c), (0x9abc_def0, None));
+        assert_eq!(write(&mut exr, &mut host, 0x04, 0x0000_8200), None);
     }
 }

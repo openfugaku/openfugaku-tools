@@ -6042,6 +6042,187 @@
         },
         {
           "additionalProperties": false,
+          "description": "exr-adc hardware.",
+          "properties": {
+            "kind": {
+              "const": "exr-adc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "exr-command-gpu hardware.",
+          "properties": {
+            "irq": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionIrqs"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Completion interrupt output."
+            },
+            "kind": {
+              "const": "exr-command-gpu",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "exr-display-pipe hardware.",
+          "properties": {
+            "irq": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionIrqs"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Frame-level interrupt output."
+            },
+            "kind": {
+              "const": "exr-display-pipe",
+              "type": "string"
+            },
+            "layer_irq": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionIrqs"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Blank-entry layer update interrupt output."
+            },
+            "live_video": {
+              "description": "Optional `output-channels` wire supplying live ISP video frames.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "exr-sensor-control hardware (EXR image input sensor side).",
+          "properties": {
+            "edges": {
+              "description": "Phase-edge wire.",
+              "type": "string"
+            },
+            "exposure": {
+              "description": "Exposure wire published by sensor commands.",
+              "type": "string"
+            },
+            "images": {
+              "description": "Optional scene input sampled by still readouts.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "exr-sensor-control",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "exposure",
+            "edges"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "exr-resizer hardware (EXR packed 4:2:2 image resizer).",
+          "properties": {
+            "irq": {
+              "$ref": "#/$defs/ConstructionCore",
+              "description": "Completion interrupt output."
+            },
+            "kind": {
+              "const": "exr-resizer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "irq"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "exr-still-engine hardware (EXR RAW or color still image engine).",
+          "properties": {
+            "kind": {
+              "const": "exr-still-engine",
+              "type": "string"
+            },
+            "white_balance": {
+              "description": "Optional white-balance parameter wire shared by the statistics block.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "exr-pro-jpeg hardware (EXR Pro JPEG codec and DMA).",
+          "properties": {
+            "kind": {
+              "const": "exr-pro-jpeg",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "register-stub hardware.",
+          "properties": {
+            "kind": {
+              "const": "register-stub",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "exr2-system-timers hardware.",
           "properties": {
             "controllers": {
@@ -7105,6 +7286,13 @@
             "routes": {
               "description": "routes.",
               "type": "string"
+            },
+            "shared_parameters": {
+              "description": "Parameter wire that receives this block's parameter page.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -7535,6 +7723,16 @@
           "additionalProperties": false,
           "description": "primary hardware.",
           "properties": {
+            "bridge_address": {
+              "description": "Command-register part address whose registers 0..4 feed the lens bridge.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "commands": {
               "description": "commands.",
               "items": {
@@ -7748,6 +7946,13 @@
                   "type": "integer"
                 },
                 "type": "array"
+              },
+              "type": "array"
+            },
+            "status": {
+              "description": "Register/status targets on the secondary bus.",
+              "items": {
+                "$ref": "#/$defs/ConstructionStatusRegisters"
               },
               "type": "array"
             },
@@ -13296,6 +13501,13 @@
       ],
       "type": "object"
     },
+    "NativeBlock11000Layout": {
+      "enum": [
+        "exr2",
+        "exr"
+      ],
+      "type": "string"
+    },
     "NativeContactActuatorInputsPin": {
       "additionalProperties": false,
       "description": "One contact or drive pin of a mechanical actuator.",
@@ -13379,10 +13591,176 @@
       ],
       "type": "object"
     },
+    "NativeExr2InterruptControllerEdgeLatch": {
+      "enum": [
+        "always",
+        "enabled"
+      ],
+      "type": "string"
+    },
     "NativeExr2InterruptControllerInputsArbitration": {
       "description": "Closed NativeExr2InterruptControllerInputsArbitration selection.",
       "enum": [
         "active-bitmap"
+      ],
+      "type": "string"
+    },
+    "NativeExr2InterruptControllerLevelEdges": {
+      "enum": [
+        "ignored",
+        "configured"
+      ],
+      "type": "string"
+    },
+    "NativeExr2PulseMirroredIrq": {
+      "additionalProperties": false,
+      "description": "Additional per-core IRQ line raised by an interval timer channel.",
+      "properties": {
+        "channel": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "core": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "core",
+        "line"
+      ],
+      "type": "object"
+    },
+    "NativeExrSensorRegisters": {
+      "additionalProperties": false,
+      "description": "Sensor register map for `exr-sensor-control`.",
+      "properties": {
+        "address": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gain_full": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gains": {
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "shutter": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "shutter",
+        "gains",
+        "gain_full"
+      ],
+      "type": "object"
+    },
+    "NativeExrSensorStill": {
+      "additionalProperties": false,
+      "description": "Still readout options for `exr-sensor-control`.",
+      "properties": {
+        "black": {
+          "default": 0,
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cfa": {
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "closing_delay_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "completion_ticks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "$ref": "#/$defs/NativeInterruptLine"
+        },
+        "width": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "cfa",
+        "completion_ticks",
+        "line",
+        "closing_delay_seconds"
+      ],
+      "type": "object"
+    },
+    "NativeExrSensorSync": {
+      "additionalProperties": false,
+      "description": "Sync interrupt in an EXR sensor-control frame.",
+      "properties": {
+        "line": {
+          "$ref": "#/$defs/NativeInterruptLine"
+        },
+        "per_mille": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "per_mille"
+      ],
+      "type": "object"
+    },
+    "NativeExrStillEngineKind": {
+      "description": "Still engine kind (`raw` or `color`) for `exr-still-engine`.",
+      "enum": [
+        "raw",
+        "color"
       ],
       "type": "string"
     },
@@ -13575,6 +13953,74 @@
       ],
       "type": "string"
     },
+    "NativeInterruptLine": {
+      "description": "Interrupt line selector matching emulator_devices::bus::InterruptLine.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Core": {
+              "properties": {
+                "core": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "core",
+                "line"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Core"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Shared": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "Shared"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NativeIrqRoute": {
+      "additionalProperties": false,
+      "description": "Core/line IRQ route for `exr-pro-jpeg`.",
+      "properties": {
+        "core": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "core",
+        "line"
+      ],
+      "type": "object"
+    },
     "NativeLzInputsResize": {
       "description": "Closed NativeLzInputsResize selection.",
       "enum": [
@@ -13741,6 +14187,187 @@
       ],
       "type": "object"
     },
+    "NativeRegisterStubBits": {
+      "additionalProperties": false,
+      "description": "One register-stub bit pair.",
+      "properties": {
+        "bits": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "bits"
+      ],
+      "type": "object"
+    },
+    "NativeRegisterStubInputs": {
+      "additionalProperties": false,
+      "description": "Declared register-stub startup inputs.",
+      "properties": {
+        "base": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "irqs": {
+          "items": {
+            "$ref": "#/$defs/NativeRegisterStubPeriodicIrq"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/NativeRegisterStubRule"
+          },
+          "type": "array"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/NativeRegisterStubWriteTrigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "base",
+        "size"
+      ],
+      "type": "object"
+    },
+    "NativeRegisterStubPeriodicIrq": {
+      "additionalProperties": false,
+      "description": "One register-stub periodic IRQ.",
+      "properties": {
+        "line": {
+          "$ref": "#/$defs/NativeInterruptLine"
+        },
+        "period_ticks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phase_ticks": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "require": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeRegisterStubBits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "line",
+        "period_ticks"
+      ],
+      "type": "object"
+    },
+    "NativeRegisterStubRule": {
+      "additionalProperties": false,
+      "description": "One register-stub read rule.",
+      "properties": {
+        "clear": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "default": 1,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stride": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset"
+      ],
+      "type": "object"
+    },
+    "NativeRegisterStubWriteTrigger": {
+      "additionalProperties": false,
+      "description": "One register-stub write-triggered IRQ.",
+      "properties": {
+        "delay_ticks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "latch": {
+          "items": {
+            "$ref": "#/$defs/NativeRegisterStubBits"
+          },
+          "type": "array"
+        },
+        "line": {
+          "$ref": "#/$defs/NativeInterruptLine"
+        },
+        "mask": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "require": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeRegisterStubBits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "offset",
+        "mask",
+        "line",
+        "delay_ticks"
+      ],
+      "type": "object"
+    },
     "NativeScanoutInputsBackdropProfile": {
       "description": "Closed NativeScanoutInputsBackdropProfile selection.",
       "enum": [
@@ -13890,6 +14517,14 @@
           "type": "object"
         }
       ]
+    },
+    "NativeStatisticsInputsModeLayout": {
+      "description": "Mode layout for the statistics engine.",
+      "enum": [
+        "exr2",
+        "exr-pro"
+      ],
+      "type": "string"
     },
     "NativeUsbEndpoints": {
       "additionalProperties": false,
@@ -19737,9 +20372,38 @@
             "arbitration": {
               "$ref": "#/$defs/NativeExr2InterruptControllerInputsArbitration"
             },
+            "default_software_priority": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "edge_latch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NativeExr2InterruptControllerEdgeLatch"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "kind": {
               "const": "exr2-interrupt-controller",
               "type": "string"
+            },
+            "level_edges": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NativeExr2InterruptControllerLevelEdges"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -19793,6 +20457,19 @@
           "additionalProperties": false,
           "description": "Declared NativeGpioInputs startup inputs and execution limits.",
           "properties": {
+            "high_port_input_levels": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "input_levels": {
               "items": {
                 "format": "uint64",
@@ -19879,6 +20556,9 @@
           "additionalProperties": false,
           "description": "Declared NativeClocksInputs startup inputs and execution limits.",
           "properties": {
+            "divider_ready_bit28": {
+              "type": "boolean"
+            },
             "kind": {
               "const": "clocks",
               "type": "string"
@@ -19991,6 +20671,15 @@
               "minimum": 0,
               "type": "integer"
             },
+            "base": {
+              "description": "Control window base address override (defaults to EXR2 0xfff18000).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "clock": {
               "$ref": "#/$defs/NativeStatisticsInputsClock"
             },
@@ -20005,6 +20694,16 @@
               ],
               "description": "Contrast arithmetic of a body with contrast autofocus."
             },
+            "dark_level": {
+              "description": "14-bit level of the sensor's dark columns, measured beside a computed color bank.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "diagnostic_reads": {
               "default": false,
               "type": "boolean"
@@ -20015,6 +20714,15 @@
             "histogram": {
               "type": "boolean"
             },
+            "irq": {
+              "description": "Statistics IRQ line override (defaults to EXR2 0x2e).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "kind": {
               "const": "statistics",
               "type": "string"
@@ -20023,6 +20731,26 @@
               "description": "Metering arithmetic.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "mode_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NativeStatisticsInputsModeLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Register mode layout override (defaults to EXR2)."
+            },
+            "parameter_base": {
+              "description": "Parameter window base address override (defaults to EXR2 0xfff28000).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -20213,6 +20941,14 @@
           "additionalProperties": false,
           "description": "Declared NativeNandInputs startup inputs and execution limits.",
           "properties": {
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "erase_ticks": {
               "format": "uint64",
               "minimum": 0,
@@ -20419,6 +21155,15 @@
               },
               "type": "array"
             },
+            "counter_readback_channels": {
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
             "counts_per_tick": {
               "description": "Channel clock counts per guest tick (1 when absent).",
               "format": "uint64",
@@ -20428,6 +21173,15 @@
                 "null"
               ]
             },
+            "free_running_channels": {
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
             "initial_phase": {
               "format": "uint64",
               "minimum": 0,
@@ -20436,6 +21190,21 @@
             "kind": {
               "const": "exr2-pulse",
               "type": "string"
+            },
+            "mirrored_irqs": {
+              "items": {
+                "$ref": "#/$defs/NativeExr2PulseMirroredIrq"
+              },
+              "type": "array"
+            },
+            "one_shot_channels": {
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             },
             "quadrature": {
               "type": "boolean"
@@ -20578,6 +21347,16 @@
             "kind": {
               "const": "block11000",
               "type": "string"
+            },
+            "layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NativeBlock11000Layout"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -21299,6 +22078,353 @@
             "kind",
             "completion_ticks",
             "reset_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared EXR ADC startup inputs.",
+          "properties": {
+            "inputs": {
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "exr-adc",
+              "type": "string"
+            },
+            "start_irq": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NativeInterruptLine"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "start_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "start_ticks",
+            "inputs"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared EXR command GPU startup inputs.",
+          "properties": {
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exr-command-gpu",
+              "type": "string"
+            },
+            "record_lists": {
+              "default": 0,
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "render": {
+              "default": false,
+              "type": "boolean"
+            },
+            "render_registers": {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "setup_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ticks_per_word": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "ticks_per_word",
+            "setup_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared EXR display pipe startup inputs.",
+          "properties": {
+            "active_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "blank_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exr-display-pipe",
+              "type": "string"
+            },
+            "reset_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "reset_ticks",
+            "active_ticks",
+            "blank_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared `exr-sensor-control` startup inputs.",
+          "properties": {
+            "idle_frame_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exr-sensor-control",
+              "type": "string"
+            },
+            "pixel_clock_hz": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registers": {
+              "$ref": "#/$defs/NativeRegisterStubInputs"
+            },
+            "sensor": {
+              "$ref": "#/$defs/NativeExrSensorRegisters"
+            },
+            "still": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NativeExrSensorStill"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sync": {
+              "items": {
+                "$ref": "#/$defs/NativeExrSensorSync"
+              },
+              "type": "array"
+            },
+            "ticks_per_second": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "registers",
+            "pixel_clock_hz",
+            "ticks_per_second",
+            "idle_frame_ticks",
+            "sync",
+            "sensor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared `exr-resizer` startup inputs.",
+          "properties": {
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "completion_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exr-resizer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "completion_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared `exr-still-engine` startup inputs.",
+          "properties": {
+            "cfa": {
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "engine": {
+              "$ref": "#/$defs/NativeExrStillEngineKind"
+            },
+            "kind": {
+              "const": "exr-still-engine",
+              "type": "string"
+            },
+            "parameters": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registers": {
+              "$ref": "#/$defs/NativeRegisterStubInputs"
+            }
+          },
+          "required": [
+            "kind",
+            "registers",
+            "engine",
+            "parameters",
+            "cfa"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared `exr-pro-jpeg` startup inputs.",
+          "properties": {
+            "codec_base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "codec_irq": {
+              "$ref": "#/$defs/NativeIrqRoute"
+            },
+            "completion_ticks": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "dma_base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "dma_irq": {
+              "$ref": "#/$defs/NativeIrqRoute"
+            },
+            "kind": {
+              "const": "exr-pro-jpeg",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "codec_base",
+            "dma_base",
+            "codec_irq",
+            "dma_irq",
+            "completion_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declared register-stub startup inputs.",
+          "properties": {
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "irqs": {
+              "items": {
+                "$ref": "#/$defs/NativeRegisterStubPeriodicIrq"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "register-stub",
+              "type": "string"
+            },
+            "rules": {
+              "items": {
+                "$ref": "#/$defs/NativeRegisterStubRule"
+              },
+              "type": "array"
+            },
+            "size": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "triggers": {
+              "items": {
+                "$ref": "#/$defs/NativeRegisterStubWriteTrigger"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "size"
           ],
           "type": "object"
         }

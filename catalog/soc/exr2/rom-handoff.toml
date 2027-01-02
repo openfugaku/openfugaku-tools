@@ -220,6 +220,27 @@ writes = [
 [write_overrides.x100t]
 112 = 0x04040001
 
+# Per-body initial memory words written during ROM hand-off (only for bodies
+# that declare them; other EXR II bodies are untouched).
+#
+# Original X100 (2.11): core1 resets to secondary-core SRAM at 0x3fff0000
+# (catalog/soc/exr2/soc.json). The X100 2.11 loader uses the standard 8-word
+# `ldr pc, [pc, #0x18]` (0xe59ff018) vector trampoline layout (visible in
+# unpacked flash at 0x825c and 0x1825c, targeting 0x20000 and 0x30000), and
+# relies on those 8 instructions at 0x3fff0000..0x3fff001c when core1 starts.
+[[memory_writes.x100]]
+address = 0x3fff0000
+words = [
+    0xe59ff018,
+    0xe59ff018,
+    0xe59ff018,
+    0xe59ff018,
+    0xe59ff018,
+    0xe59ff018,
+    0xe59ff018,
+    0xe59ff018,
+]
+
 [core0]
 cpsr = 0x000001d3
 registers = [0x00000000, 0x0000ffff, 0x80000000, 0x00000001, 0x00000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x00000000, 0x4003f800, 0xfff00f00, 0x00000800, 0x00000000]

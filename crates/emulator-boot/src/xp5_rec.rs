@@ -86,6 +86,7 @@ fn report(
         pending: pending_mode != 0 || menu_active != 0,
         setup_presses: 0,
         translation_cache_size_bytes: session.board.translation_cache_size_bytes(),
+        scanout_node: None,
         scanout_instance: scanout,
         failure: None,
         discovery_callee_stubs: session.board.discovery_callee_stubs(),

@@ -56,6 +56,10 @@ pub struct Options {
     pub edge_latch: EdgeLatch,
     #[serde(default)]
     pub level_edges: LevelEdges,
+    /// Priority assumed when a wired software-interrupt line is pending before
+    /// firmware programs its priority register. `None` (default) refuses.
+    #[serde(default)]
+    pub default_software_priority: Option<u8>,
 }
 
 #[derive(Default)]
@@ -273,6 +277,7 @@ pub struct InterruptController {
     arbitration: Arbitration,
     edge_latch: EdgeLatch,
     level_edges: LevelEdges,
+    default_software_priority: Option<u8>,
     inputs: Inputs,
     enables: Option<Box<dyn EnableOutput>>,
     software: Vec<SoftwareOutput>,
@@ -307,6 +312,7 @@ impl InterruptController {
             arbitration: options.arbitration,
             edge_latch: options.edge_latch,
             level_edges: options.level_edges,
+            default_software_priority: options.default_software_priority,
             inputs: wiring.inputs,
             enables: wiring.enables,
             software: wiring.software,
@@ -373,7 +379,12 @@ impl InterruptController {
         let offset = address.checked_sub(self.base)?;
         (size == 4 && offset < 0x1000 && offset.is_multiple_of(4)).then_some(offset as u32)
     }
-    fn selection(state: &State, arbitration: Arbitration) -> Result<Option<Source>, String> {
+    fn selection(
+        state: &State,
+        arbitration: Arbitration,
+        software: &[SoftwareOutput],
+        default_software_priority: Option<u8>,
+    ) -> Result<Option<Source>, String> {
         let mut selected: Option<Source> = None;
         let mut ties = false;
         let ceiling = state.active.last().map(|s| s.priority);
@@ -389,8 +400,15 @@ impl InterruptController {
                 let bit = 31 - candidates.leading_zeros();
                 candidates &= !(1 << bit);
                 let line = group * 32 + bit as usize;
-                let priority = state.priorities[line]
-                    .ok_or_else(|| format!("IRQ {line:#x} lacks a programmed priority"))?;
+                let priority = match state.priorities[line] {
+                    Some(priority) => priority,
+                    None if default_software_priority.is_some()
+                        && software.iter().any(|s| s.line as usize == line) =>
+                    {
+                        default_software_priority.unwrap()
+                    }
+                    None => return Err(format!("IRQ {line:#x} lacks a programmed priority")),
+                };
                 if let Some(ceiling) = ceiling {
                     if arbitration == Arbitration::Unique {
                         return Err("nested IRQ delivery requires declared arbitration".into());
@@ -428,7 +446,12 @@ impl InterruptController {
         if let Some(output) = &self.enables {
             output.publish(self.state.enabled);
         }
-        match Self::selection(&self.state, self.arbitration) {
+        match Self::selection(
+            &self.state,
+            self.arbitration,
+            &self.software,
+            self.default_software_priority,
+        ) {
             Ok(source) => self.inputs.0.irq.store(source.is_some(), Ordering::Relaxed),
             Err(error) => {
                 self.inputs.0.irq.store(false, Ordering::Relaxed);
@@ -458,7 +481,12 @@ impl InterruptController {
                 .map_or(0xffff, |s| u32::from(s.line)),
             0x1c4 => 0xffff,
             0x200 => {
-                if let Some(source) = Self::selection(&self.state, self.arbitration)? {
+                if let Some(source) = Self::selection(
+                    &self.state,
+                    self.arbitration,
+                    &self.software,
+                    self.default_software_priority,
+                )? {
                     let vector = self.state.vectors[source.line as usize].ok_or_else(|| {
                         format!("IRQ {:#x} lacks a programmed vector", source.line)
                     })?;
@@ -612,13 +640,24 @@ impl InterruptController {
         {
             return Err("invalid interrupt-controller state".into());
         }
-        Self::selection(&saved.registers, self.arbitration)?;
+        Self::selection(
+            &saved.registers,
+            self.arbitration,
+            &self.software,
+            self.default_software_priority,
+        )?;
         Ok(())
     }
     fn restore_state(&mut self, mut saved: Saved) -> Result<(), String> {
         self.validate_state(&saved)?;
 
-        let irq = Self::selection(&saved.registers, self.arbitration)?.is_some();
+        let irq = Self::selection(
+            &saved.registers,
+            self.arbitration,
+            &self.software,
+            self.default_software_priority,
+        )?
+        .is_some();
         saved
             .registers
             .active
@@ -778,6 +817,7 @@ mod tests {
                     arbitration,
                     edge_latch: EdgeLatch::Always,
                     level_edges: LevelEdges::Ignored,
+                    default_software_priority: None,
                 },
                 Wiring {
                     base: 0x1000,
@@ -951,6 +991,7 @@ mod raw_level_tests {
                 arbitration: Arbitration::ActiveBitmap,
                 edge_latch: EdgeLatch::Always,
                 level_edges: LevelEdges::Ignored,
+                    default_software_priority: None,
             },
             Wiring {
                 base: 0xfffb3000,
@@ -995,6 +1036,7 @@ mod edge_latch_tests {
                 arbitration: Arbitration::ActiveBitmap,
                 edge_latch,
                 level_edges: LevelEdges::Configured,
+                    default_software_priority: None,
             },
             Wiring {
                 base: 0x1000,

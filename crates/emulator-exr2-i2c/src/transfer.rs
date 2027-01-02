@@ -48,9 +48,11 @@ pub enum SecondaryFinish {
     Byte(u8),
     Write { pwic: bool, register: u32, byte: u8 },
     WriteBurst { register: u32, bytes: Vec<u8> },
+    StatusWrite { index: usize, payload: Vec<u8> },
     Prefix,
     Receive(u8),
     Read(u32),
+    StatusRead,
 }
 pub struct SecondaryRequest {
     pub op: Op,
@@ -584,6 +586,35 @@ impl Registers {
                         ("prefix_hex", Value::Str(parts::hex(&p.payload))),
                     ]));
                 }
+                SecondaryFinish::StatusWrite { index, payload } => {
+                    let row = &mut p.status[index];
+                    let transition = row.complete_write(&payload)?;
+                    let mut item = parts::dict(vec![
+                        (
+                            "address",
+                            Value::hex(
+                                p.target
+                                    .ok_or_else(|| {
+                                        fujimod_emulator_devices::Unsupported(
+                                            "Bus1 completion has no target".into(),
+                                        )
+                                    })?
+                                    .into(),
+                            ),
+                        ),
+                        ("register", Value::hex(payload[0].into())),
+                        ("write_hex", Value::Str(parts::hex(&payload))),
+                        ("data_byte", Value::int(payload[1])),
+                    ]);
+                    if let Some(frame) = transition {
+                        parts::add(
+                            &mut item,
+                            "status_transition_hex",
+                            Value::Str(parts::hex(&frame)),
+                        );
+                    }
+                    p.remember(item);
+                }
                 SecondaryFinish::Read(register) => {
                     p.remember(parts::dict(vec![
                         (
@@ -599,6 +630,23 @@ impl Registers {
                             ),
                         ),
                         ("register", Value::hex(register.into())),
+                        ("read_hex", Value::Str(parts::hex(&self.rx_bytes))),
+                    ]));
+                }
+                SecondaryFinish::StatusRead => {
+                    p.remember(parts::dict(vec![
+                        (
+                            "address",
+                            Value::hex(
+                                p.target
+                                    .ok_or_else(|| {
+                                        fujimod_emulator_devices::Unsupported(
+                                            "Bus1 completion has no target".into(),
+                                        )
+                                    })?
+                                    .into(),
+                            ),
+                        ),
                         ("read_hex", Value::Str(parts::hex(&self.rx_bytes))),
                     ]));
                 }

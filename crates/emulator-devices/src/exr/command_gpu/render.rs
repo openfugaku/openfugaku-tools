@@ -148,6 +148,20 @@ impl Renderer {
 
     /// Execute one consumed command list.
     pub fn execute(&mut self, cx: &mut Cx<'_>, words: &[u32]) -> Result<(), String> {
+        self.execute_inner(cx, words, false)
+    }
+
+    /// Execute a channel's context state list (slot 0), stopping at the first `0xf` batch terminator.
+    pub fn execute_context(&mut self, cx: &mut Cx<'_>, words: &[u32]) -> Result<(), String> {
+        self.execute_inner(cx, words, true)
+    }
+
+    fn execute_inner(
+        &mut self,
+        cx: &mut Cx<'_>,
+        words: &[u32],
+        stop_at_terminator: bool,
+    ) -> Result<(), String> {
         let mut i = 0;
         while i < words.len() {
             let h = words[i];
@@ -157,7 +171,12 @@ impl Renderer {
             }
             let reg = ((h >> 16) & 0xfff) as usize;
             match h >> 28 {
-                0xf => i += 1,
+                0xf => {
+                    if stop_at_terminator {
+                        break;
+                    }
+                    i += 1;
+                }
                 0 | 1 => {
                     let n = (h & 0xff) as usize + 1;
                     let end = (i + 1 + n).min(words.len());
@@ -215,7 +234,7 @@ impl Renderer {
     fn surface(&self, base: usize) -> Surface {
         let size = self.reg(base + 5);
         Surface {
-            address: u64::from(self.reg(base) & 0x0fff_ffff),
+            address: u64::from(self.reg(base) & 0x1fff_ffff),
             stride: u64::from(self.reg(base + 4)),
             width: i64::from(size & 0xffff) + 1,
             height: i64::from(size >> 16) + 1,
@@ -691,5 +710,50 @@ mod tests {
             &host.ram[SURFACE + 60..SURFACE + 64],
             &[0x66, 0x55, 0x44, 0xff]
         );
+    }
+
+    #[test]
+    fn surface_mask_preserves_512mib_dram_and_strips_uncached_alias() {
+        let mut renderer = Renderer::default();
+        renderer
+            .seed(&[
+                (0x200, 0x51a9_7400),
+                (0x204, 640 * 4),
+                (0x205, (640 - 1) | ((480 - 1) << 16)),
+            ])
+            .unwrap();
+        let surface = renderer.surface(0x200);
+        assert_eq!(surface.address, 0x11a9_7400);
+        assert_eq!(surface.stride, 2560);
+        assert_eq!(surface.width, 640);
+        assert_eq!(surface.height, 480);
+    }
+
+    #[test]
+    fn execute_context_updates_surface_and_stops_at_batch_terminator() {
+        const SURFACE_B: usize = 0x4000;
+        let mut renderer = Renderer::default();
+        renderer
+            .seed(&[(0x200, SURFACE as u32), (0x204, 16), (0x205, 3 | 3 << 16)])
+            .unwrap();
+        let mut host = TestHost::new();
+        // Context state list switching destination surface 0x200 to SURFACE_B, followed by stale words past 0xf000_0000.
+        let ctx_words: [u32; 10] = [
+            0xffff_ffff,
+            0x2200_00f1,
+            SURFACE_B as u32,
+            16,
+            3 | 3 << 16,
+            0x600,
+            0,
+            0xf000_0000,
+            0x0200_0000,
+            SURFACE as u32,
+        ];
+        renderer.execute_context(&mut host.cx(), &ctx_words).unwrap();
+        assert_eq!(renderer.surface(0x200).address, SURFACE_B as u64);
+        rectangle(&mut renderer, &mut host, 0, 0x1122_33ff);
+        assert_eq!(&host.ram[SURFACE_B..SURFACE_B + 4], &[0x33, 0x22, 0x11, 0xff]);
+        assert_eq!(&host.ram[SURFACE..SURFACE + 4], &[0, 0, 0, 0]);
     }
 }

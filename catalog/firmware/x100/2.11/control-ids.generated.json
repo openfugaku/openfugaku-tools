@@ -1,0 +1,1776 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-ids.schema.json",
+  "schema": 1,
+  "id": "x100-211-control-ids",
+  "firmware_id": "x100-211",
+  "scanner": {
+    "base": 9522000,
+    "count": 66,
+    "stride": 28,
+    "lookup": 7798784,
+    "sha256": "eff2f28525af2d152a86fd1d5068c94d55ade92f96d4427055ee5eabfbb5716d"
+  },
+  "input_readers": {
+    "calibration": null,
+    "scanner": {
+      "stable_offset": 21,
+      "stable_width": 1,
+      "pressed_value": 1,
+      "released_value": 0,
+      "routine": {
+        "address": 7798784,
+        "size": 64,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  "native_key_names": null,
+  "event_translation": null,
+  "debug_keys": [
+    {
+      "name": "EXE_M",
+      "event": 1
+    },
+    {
+      "name": "UP",
+      "event": 2
+    },
+    {
+      "name": "DOWN",
+      "event": 3
+    },
+    {
+      "name": "LEFT",
+      "event": 4
+    },
+    {
+      "name": "RIGHT",
+      "event": 5
+    },
+    {
+      "name": "S1",
+      "event": 7
+    },
+    {
+      "name": "S2",
+      "event": 8
+    },
+    {
+      "name": "FUNCTION",
+      "event": 13
+    },
+    {
+      "name": "AF",
+      "event": 19
+    },
+    {
+      "name": "MF_AF_A",
+      "event": 28
+    },
+    {
+      "name": "MF_AF_C",
+      "event": 29
+    },
+    {
+      "name": "MF_AF_M",
+      "event": 30
+    },
+    {
+      "name": "AE_LOCK",
+      "event": 37
+    },
+    {
+      "name": "DISP_B",
+      "event": 40
+    },
+    {
+      "name": "K_PLAY",
+      "event": 41
+    },
+    {
+      "name": "AE",
+      "event": 47
+    },
+    {
+      "name": "VIEW_MODE",
+      "event": 48
+    },
+    {
+      "name": "RAW",
+      "event": 49
+    },
+    {
+      "name": "EVF_OVF",
+      "event": 50
+    },
+    {
+      "name": "CMD_PUSH",
+      "event": 52
+    },
+    {
+      "name": "CMD_LEFT",
+      "event": 53
+    },
+    {
+      "name": "CMD_RIGHT",
+      "event": 54
+    },
+    {
+      "name": "S-A",
+      "event": 284
+    },
+    {
+      "name": "S-1/4000",
+      "event": 285
+    },
+    {
+      "name": "S-1/2000",
+      "event": 286
+    },
+    {
+      "name": "S-1/1000",
+      "event": 287
+    },
+    {
+      "name": "S-1/500",
+      "event": 288
+    },
+    {
+      "name": "S-1/250",
+      "event": 289
+    },
+    {
+      "name": "S-1/125",
+      "event": 290
+    },
+    {
+      "name": "S-1/60",
+      "event": 291
+    },
+    {
+      "name": "S-1/30",
+      "event": 292
+    },
+    {
+      "name": "S-1/15",
+      "event": 293
+    },
+    {
+      "name": "S-1/8",
+      "event": 294
+    },
+    {
+      "name": "S-1/4",
+      "event": 295
+    },
+    {
+      "name": "S-T",
+      "event": 296
+    },
+    {
+      "name": "S-B",
+      "event": 297
+    },
+    {
+      "name": "EV+2",
+      "event": 298
+    },
+    {
+      "name": "EV+5/3",
+      "event": 299
+    },
+    {
+      "name": "EV+4/3",
+      "event": 300
+    },
+    {
+      "name": "EV+1",
+      "event": 301
+    },
+    {
+      "name": "EV+2/3",
+      "event": 302
+    },
+    {
+      "name": "EV+1/3",
+      "event": 303
+    },
+    {
+      "name": "EV0",
+      "event": 304
+    },
+    {
+      "name": "EV-1/3",
+      "event": 305
+    },
+    {
+      "name": "EV-2/3",
+      "event": 306
+    },
+    {
+      "name": "EV-1",
+      "event": 307
+    },
+    {
+      "name": "EV-4/3",
+      "event": 308
+    },
+    {
+      "name": "EV-5/3",
+      "event": 309
+    },
+    {
+      "name": "EV-2",
+      "event": 310
+    },
+    {
+      "name": "W_DIAL+",
+      "event": 519
+    },
+    {
+      "name": "W_DIAL-",
+      "event": 520
+    }
+  ],
+  "inputs": [
+    {
+      "id": "row-8",
+      "event": 2,
+      "debug_key": "UP",
+      "target": {
+        "kind": "control",
+        "control_id": "selector.up"
+      },
+      "scanner": {
+        "index": 8,
+        "witness": {
+          "physical_key": 2,
+          "input_kind": "kind_0",
+          "source": 6,
+          "lower": 772,
+          "upper": 836
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 772,
+            "upper": 836
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-9",
+      "event": 3,
+      "debug_key": "DOWN",
+      "target": {
+        "kind": "control",
+        "control_id": "selector.down"
+      },
+      "scanner": {
+        "index": 9,
+        "witness": {
+          "physical_key": 3,
+          "input_kind": "kind_0",
+          "source": 6,
+          "lower": 558,
+          "upper": 638
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 558,
+            "upper": 638
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-10",
+      "event": 4,
+      "debug_key": "LEFT",
+      "target": {
+        "kind": "control",
+        "control_id": "selector.left"
+      },
+      "scanner": {
+        "index": 10,
+        "witness": {
+          "physical_key": 4,
+          "input_kind": "kind_0",
+          "source": 6,
+          "lower": 359,
+          "upper": 438
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 359,
+            "upper": 438
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-11",
+      "event": 5,
+      "debug_key": "RIGHT",
+      "target": {
+        "kind": "control",
+        "control_id": "selector.right"
+      },
+      "scanner": {
+        "index": 11,
+        "witness": {
+          "physical_key": 5,
+          "input_kind": "kind_0",
+          "source": 6,
+          "lower": 170,
+          "upper": 232
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 170,
+            "upper": 232
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-12",
+      "event": 49,
+      "debug_key": "RAW",
+      "target": {
+        "kind": "control",
+        "control_id": "raw_button"
+      },
+      "scanner": {
+        "index": 12,
+        "witness": {
+          "physical_key": 49,
+          "input_kind": "kind_0",
+          "source": 7,
+          "lower": 772,
+          "upper": 836
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 772,
+            "upper": 836
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-13",
+      "event": 40,
+      "debug_key": "DISP_B",
+      "target": {
+        "kind": "control",
+        "control_id": "disp_back_button"
+      },
+      "scanner": {
+        "index": 13,
+        "witness": {
+          "physical_key": 40,
+          "input_kind": "kind_0",
+          "source": 7,
+          "lower": 558,
+          "upper": 638
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 558,
+            "upper": 638
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-14",
+      "event": 1,
+      "debug_key": "EXE_M",
+      "target": {
+        "kind": "control",
+        "control_id": "menu_ok_button"
+      },
+      "scanner": {
+        "index": 14,
+        "witness": {
+          "physical_key": 1,
+          "input_kind": "kind_0",
+          "source": 7,
+          "lower": 359,
+          "upper": 438
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 359,
+            "upper": 438
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-15",
+      "event": 37,
+      "debug_key": "AE_LOCK",
+      "target": {
+        "kind": "control",
+        "control_id": "afl_ael_button"
+      },
+      "scanner": {
+        "index": 15,
+        "witness": {
+          "physical_key": 37,
+          "input_kind": "kind_0",
+          "source": 7,
+          "lower": 170,
+          "upper": 232
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 170,
+            "upper": 232
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
+    },
+    {
+      "id": "row-46",
+      "event": 19,
+      "debug_key": "AF",
+      "target": {
+        "kind": "control",
+        "control_id": "af_button"
+      },
+      "scanner": {
+        "index": 46,
+        "witness": {
+          "physical_key": 19,
+          "input_kind": "kind_1",
+          "source": 131081,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-2-9",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-48",
+      "event": 41,
+      "debug_key": "K_PLAY",
+      "target": {
+        "kind": "control",
+        "control_id": "playback_zoom_in_button"
+      },
+      "scanner": {
+        "index": 48,
+        "witness": {
+          "physical_key": 41,
+          "input_kind": "kind_1",
+          "source": 7,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-7",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-50",
+      "event": 13,
+      "debug_key": "FUNCTION",
+      "target": {
+        "kind": "control",
+        "control_id": "fn_button"
+      },
+      "scanner": {
+        "index": 50,
+        "witness": {
+          "physical_key": 13,
+          "input_kind": "kind_1",
+          "source": 131085,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-2-13",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-6",
+      "event": 7,
+      "debug_key": "S1",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "scanner": {
+        "index": 6,
+        "witness": {
+          "physical_key": 7,
+          "input_kind": "kind_3",
+          "source": 2,
+          "lower": 1,
+          "upper": 28
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 2,
+          "lower": 1,
+          "upper": 28
+        }
+      }
+    },
+    {
+      "id": "row-7",
+      "event": 8,
+      "debug_key": "S2",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "scanner": {
+        "index": 7,
+        "witness": {
+          "physical_key": 8,
+          "input_kind": "kind_3",
+          "source": 3,
+          "lower": 1,
+          "upper": 30
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-3",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 3,
+          "lower": 1,
+          "upper": 30
+        }
+      }
+    },
+    {
+      "id": "row-17",
+      "event": 284,
+      "debug_key": "S-A",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 17,
+        "witness": {
+          "physical_key": 284,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 873,
+          "upper": 934
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 873,
+            "upper": 934
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-18",
+      "event": 285,
+      "debug_key": "S-1/4000",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 18,
+        "witness": {
+          "physical_key": 285,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 799,
+          "upper": 857
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 799,
+            "upper": 857
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-19",
+      "event": 286,
+      "debug_key": "S-1/2000",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 19,
+        "witness": {
+          "physical_key": 286,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 727,
+          "upper": 784
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 727,
+            "upper": 784
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-20",
+      "event": 287,
+      "debug_key": "S-1/1000",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 20,
+        "witness": {
+          "physical_key": 287,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 658,
+          "upper": 713
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 658,
+            "upper": 713
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-21",
+      "event": 288,
+      "debug_key": "S-1/500",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 21,
+        "witness": {
+          "physical_key": 288,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 591,
+          "upper": 644
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 591,
+            "upper": 644
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-22",
+      "event": 289,
+      "debug_key": "S-1/250",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 22,
+        "witness": {
+          "physical_key": 289,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 525,
+          "upper": 577
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 525,
+            "upper": 577
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-23",
+      "event": 290,
+      "debug_key": "S-1/125",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 23,
+        "witness": {
+          "physical_key": 290,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 460,
+          "upper": 511
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 460,
+            "upper": 511
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-24",
+      "event": 291,
+      "debug_key": "S-1/60",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 24,
+        "witness": {
+          "physical_key": 291,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 396,
+          "upper": 447
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 396,
+            "upper": 447
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-25",
+      "event": 292,
+      "debug_key": "S-1/30",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 25,
+        "witness": {
+          "physical_key": 292,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 332,
+          "upper": 383
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 332,
+            "upper": 383
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-26",
+      "event": 293,
+      "debug_key": "S-1/15",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 26,
+        "witness": {
+          "physical_key": 293,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 269,
+          "upper": 319
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 269,
+            "upper": 319
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-27",
+      "event": 294,
+      "debug_key": "S-1/8",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 27,
+        "witness": {
+          "physical_key": 294,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 205,
+          "upper": 255
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 205,
+            "upper": 255
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-28",
+      "event": 295,
+      "debug_key": "S-1/4",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 28,
+        "witness": {
+          "physical_key": 295,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 140,
+          "upper": 191
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 140,
+            "upper": 191
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-29",
+      "event": 296,
+      "debug_key": "S-T",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 29,
+        "witness": {
+          "physical_key": 296,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 75,
+          "upper": 126
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 75,
+            "upper": 126
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-30",
+      "event": 297,
+      "debug_key": "S-B",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "scanner": {
+        "index": 30,
+        "witness": {
+          "physical_key": 297,
+          "input_kind": "kind_0",
+          "source": 3,
+          "lower": 8,
+          "upper": 61
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 8,
+            "upper": 61
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-31",
+      "event": 298,
+      "debug_key": "EV+2",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 31,
+        "witness": {
+          "physical_key": 298,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 846,
+          "upper": 906
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 846,
+            "upper": 906
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-32",
+      "event": 299,
+      "debug_key": "EV+5/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 32,
+        "witness": {
+          "physical_key": 299,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 778,
+          "upper": 835
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 778,
+            "upper": 835
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-33",
+      "event": 300,
+      "debug_key": "EV+4/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 33,
+        "witness": {
+          "physical_key": 300,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 711,
+          "upper": 767
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 711,
+            "upper": 767
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-34",
+      "event": 301,
+      "debug_key": "EV+1",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 34,
+        "witness": {
+          "physical_key": 301,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 646,
+          "upper": 700
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 646,
+            "upper": 700
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-35",
+      "event": 302,
+      "debug_key": "EV+2/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 35,
+        "witness": {
+          "physical_key": 302,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 583,
+          "upper": 636
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 583,
+            "upper": 636
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-36",
+      "event": 303,
+      "debug_key": "EV+1/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 36,
+        "witness": {
+          "physical_key": 303,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 521,
+          "upper": 573
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 521,
+            "upper": 573
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-37",
+      "event": 304,
+      "debug_key": "EV0",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 37,
+        "witness": {
+          "physical_key": 304,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 460,
+          "upper": 511
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 460,
+            "upper": 511
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-38",
+      "event": 305,
+      "debug_key": "EV-1/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 38,
+        "witness": {
+          "physical_key": 305,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 400,
+          "upper": 450
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 400,
+            "upper": 450
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-39",
+      "event": 306,
+      "debug_key": "EV-2/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 39,
+        "witness": {
+          "physical_key": 306,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 340,
+          "upper": 390
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 340,
+            "upper": 390
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-40",
+      "event": 307,
+      "debug_key": "EV-1",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 40,
+        "witness": {
+          "physical_key": 307,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 280,
+          "upper": 330
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 280,
+            "upper": 330
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-41",
+      "event": 308,
+      "debug_key": "EV-4/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 41,
+        "witness": {
+          "physical_key": 308,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 220,
+          "upper": 270
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 220,
+            "upper": 270
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-42",
+      "event": 309,
+      "debug_key": "EV-5/3",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 42,
+        "witness": {
+          "physical_key": 309,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 159,
+          "upper": 210
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 159,
+            "upper": 210
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-43",
+      "event": 310,
+      "debug_key": "EV-2",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "scanner": {
+        "index": 43,
+        "witness": {
+          "physical_key": 310,
+          "input_kind": "kind_0",
+          "source": 4,
+          "lower": 98,
+          "upper": 150
+        }
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-4",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 98,
+            "upper": 150
+          }
+        ],
+        "callback": null,
+        "expected_result": 1
+      }
+    },
+    {
+      "id": "row-45",
+      "event": 47,
+      "debug_key": "AE",
+      "target": {
+        "kind": "control",
+        "control_id": "ae_zoom_out_button"
+      },
+      "scanner": {
+        "index": 45,
+        "witness": {
+          "physical_key": 47,
+          "input_kind": "kind_1",
+          "source": 131082,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-2-10",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-47",
+      "event": 48,
+      "debug_key": "VIEW_MODE",
+      "target": {
+        "kind": "control",
+        "control_id": "view_mode_button"
+      },
+      "scanner": {
+        "index": 47,
+        "witness": {
+          "physical_key": 48,
+          "input_kind": "kind_1",
+          "source": 131083,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-2-11",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-49",
+      "event": 50,
+      "debug_key": "EVF_OVF",
+      "target": {
+        "kind": "control",
+        "control_id": "viewfinder_selector"
+      },
+      "scanner": {
+        "index": 49,
+        "witness": {
+          "physical_key": 50,
+          "input_kind": "kind_1",
+          "source": 262148,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-4-4",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-51",
+      "event": 52,
+      "debug_key": "CMD_PUSH",
+      "target": {
+        "kind": "control",
+        "control_id": "command_control"
+      },
+      "scanner": {
+        "index": 51,
+        "witness": {
+          "physical_key": 52,
+          "input_kind": "kind_1",
+          "source": 851970,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-13-2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-52",
+      "event": 53,
+      "debug_key": "CMD_LEFT",
+      "target": {
+        "kind": "control",
+        "control_id": "command_control"
+      },
+      "scanner": {
+        "index": 52,
+        "witness": {
+          "physical_key": 53,
+          "input_kind": "kind_1",
+          "source": 851968,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-13-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-53",
+      "event": 54,
+      "debug_key": "CMD_RIGHT",
+      "target": {
+        "kind": "control",
+        "control_id": "command_control"
+      },
+      "scanner": {
+        "index": 53,
+        "witness": {
+          "physical_key": 54,
+          "input_kind": "kind_1",
+          "source": 851969,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-13-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
+    },
+    {
+      "id": "row-62",
+      "event": 30,
+      "debug_key": "MF_AF_M",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "scanner": {
+        "index": 62,
+        "witness": {
+          "physical_key": 30,
+          "input_kind": "kind_1",
+          "source": 131079,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-7-2-8",
+        "expected_levels": [
+          false,
+          true
+        ],
+        "callback": 0
+      }
+    },
+    {
+      "id": "row-63",
+      "event": 28,
+      "debug_key": "MF_AF_A",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "scanner": {
+        "index": 63,
+        "witness": {
+          "physical_key": 28,
+          "input_kind": "kind_1",
+          "source": 131080,
+          "lower": 0,
+          "upper": 1
+        }
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-7-2-8",
+        "expected_levels": [
+          true,
+          false
+        ],
+        "callback": 0
+      }
+    },
+    {
+      "id": "row-64",
+      "event": 29,
+      "debug_key": "MF_AF_C",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "scanner": {
+        "index": 64,
+        "witness": {
+          "physical_key": 29,
+          "input_kind": "kind_1",
+          "source": 131080,
+          "lower": 1,
+          "upper": 0
+        }
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-7-2-8",
+        "expected_levels": [
+          true,
+          true
+        ],
+        "callback": 0
+      }
+    },
+    {
+      "id": "encoder-519",
+      "event": 519,
+      "debug_key": "W_DIAL+",
+      "target": {
+        "kind": "control",
+        "control_id": "command_dial"
+      },
+      "scanner": null,
+      "electrical": {
+        "kind": "gpio_fixed_cycle",
+        "connection_id": "controls-encoder-3-8-3-9",
+        "cycle_sign": 1
+      }
+    },
+    {
+      "id": "encoder-520",
+      "event": 520,
+      "debug_key": "W_DIAL-",
+      "target": {
+        "kind": "control",
+        "control_id": "command_dial"
+      },
+      "scanner": null,
+      "electrical": {
+        "kind": "gpio_fixed_cycle",
+        "connection_id": "controls-encoder-3-8-3-9",
+        "cycle_sign": -1
+      }
+    }
+  ],
+  "undelivered_rows": [],
+  "interfaces": {}
+}

@@ -49,6 +49,9 @@ pub enum Parts {
         stationary: bool,
         status: Vec<register_status::Options>,
         commands: Vec<command_registers::Options>,
+        /// The command-register part whose registers 0..4 feed the lens bridge.
+        #[serde(default)]
+        bridge_address: Option<u8>,
     },
     Secondary(Box<Secondary>),
 }
@@ -69,6 +72,9 @@ pub struct Secondary {
     /// Further register targets; see secondary::Bank.
     #[serde(default)]
     pub extra_registers: Vec<ExtraRegister>,
+    /// Register/status targets attached to the secondary bus.
+    #[serde(default)]
+    pub status: Vec<register_status::Options>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,6 +201,7 @@ impl Options {
                 stationary,
                 status,
                 commands,
+                bridge_address,
             } => {
                 let addresses = sensor_address
                     .into_iter()
@@ -208,6 +215,11 @@ impl Options {
                     || model.profile == Some(Profile::RegisterStatus)
                         && (status.is_empty() && commands.is_empty() || topology.is_none())
                     || !commands.is_empty() && model.profile != Some(Profile::RegisterStatus)
+                    || bridge_address.is_some_and(|a| {
+                        !commands.iter().any(|c| {
+                            c.address == a && (0..4).all(|r| c.write_masks.get(r).is_some())
+                        })
+                    })
                     || u16::from(prefix_high) != heartbeat_register >> 8
                     || sensor_fields.iter().any(|&f| f > 255)
                     || sensor_fields.iter().copied().collect::<BTreeSet<_>>().len()
@@ -218,6 +230,7 @@ impl Options {
                 {
                     return Err("invalid primary I2C attached-part inputs".into());
                 }
+                model.secondary.bridge_address = bridge_address;
                 let status = status
                     .into_iter()
                     .map(|o| register_status::RegisterStatus::new(o, register_status::Wiring))
@@ -263,6 +276,7 @@ impl Options {
                     topology,
                     connected,
                     extra_registers,
+                    status,
                 } = *options;
                 let mut extra_addresses = BTreeSet::new();
                 if extra_registers.iter().any(|e| {
@@ -276,6 +290,18 @@ impl Options {
                 }) {
                     return Err("invalid secondary I2C extra register target".into());
                 }
+                if status.iter().any(|s| {
+                    s.address >= 128
+                        || Some(s.address) == register_address
+                        || Some(s.address) == pwic_address
+                        || !extra_addresses.insert(s.address)
+                }) {
+                    return Err("invalid secondary I2C status target".into());
+                }
+                let status = status
+                    .into_iter()
+                    .map(|o| register_status::RegisterStatus::new(o, register_status::Wiring))
+                    .collect::<Result<_, _>>()?;
                 let banks = extra_registers
                     .into_iter()
                     .map(|e| secondary::Bank {
@@ -329,6 +355,7 @@ impl Options {
                     target_registers: register_values,
                     pwic_registers: pwic_values,
                     secondary_usb_connected: connected.unwrap_or(false),
+                    status,
                     ..Default::default()
                 }
             }

@@ -546,7 +546,7 @@ const SETUP_ENVELOPE_STORED: [u8; 16] = [
 pub fn outer_header(source: &[u8]) -> Result<OuterHeader<'_>> {
     let kind = word(source, 0)?;
     let payload_offset = match kind {
-        4 => 0x25c,
+        3 | 4 => 0x25c,
         5 => 0x268,
         // X-Processor 5 type-6 updates begin the signed setup envelope at 0x274;
         // the other type-6 layouts keep their payload at 0x27c.

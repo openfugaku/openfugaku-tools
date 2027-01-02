@@ -488,6 +488,7 @@ mod tests {
             clock::Options {
                 output_settle_ticks: 5,
                 reset_ready: true,
+                divider_ready_bit28: false,
             },
             (),
         )

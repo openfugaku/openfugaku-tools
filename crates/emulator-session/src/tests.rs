@@ -125,6 +125,7 @@ fn card_session_with_media(
             clock::Options {
                 output_settle_ticks: 2,
                 reset_ready: true,
+                divider_ready_bit28: false,
             },
             (),
         )

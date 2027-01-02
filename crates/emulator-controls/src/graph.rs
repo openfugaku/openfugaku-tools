@@ -104,21 +104,31 @@ impl<'a> Nodes<'a> {
             definition["devices"]["nodes"].as_array()
         {
             let all: Vec<&Value> = nodes.iter().collect();
-            let one = |wanted: &str| -> Result<&Value, String> {
-                let found: Vec<_> = all.iter().filter(|node| kind(node) == wanted).collect();
+            let one_of = |wanted: &[&str]| -> Result<&Value, String> {
+                let found: Vec<_> = all
+                    .iter()
+                    .filter(|node| wanted.contains(&kind(node)))
+                    .collect();
                 match found.as_slice() {
                     [node] => Ok(**node),
                     _ => Err("Contact compiler requires one declared GPIO and ADC owner".into()),
                 }
             };
-            let gpio_node = one("gpio")?;
-            let adc_node = one("adc")?;
+            let gpio_node = one_of(&["gpio"])?;
+            let adc_node = one_of(&["adc", "exr-adc"])?;
             let serial = serial_routes(&all, &["registers"])
                 .into_iter()
                 .map(|(_, route)| route)
                 .collect();
             let gpio_levels = numbers(&gpio_node["model"]["options"]["input_levels"]);
-            let adc_samples = numbers(&adc_node["model"]["options"]["samples"]);
+            let adc_samples = {
+                let s = numbers(&adc_node["model"]["options"]["samples"]);
+                if s.is_empty() {
+                    numbers(&adc_node["model"]["options"]["inputs"])
+                } else {
+                    s
+                }
+            };
             (
                 all,
                 name(gpio_node),

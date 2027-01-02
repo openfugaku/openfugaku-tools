@@ -4,6 +4,9 @@
   "id": "x100-211",
   "body_id": "x100",
   "version": "2.11",
+  "start": {
+    "kind": "rom"
+  },
   "update": {
     "size": 33850564,
     "sha256": "ee1895d639ee6c64fff118a9fe4bab3dc821b145bbfa381110ff678a3ddc8998"
@@ -11,8 +14,72 @@
   "boot_rom": {
     "content": {
       "size": 16384,
-      "sha256": "7dc7e332a90802d9069d54be4487df0cc731820c9942692245e9ce5a5cec31d7"
+      "sha256": "4ecedfbfc1910bde488d36abe4380621f8845e6afcfc6cf54a49a33ec0abf9be"
     },
     "address": 2147483648
+  },
+  "installation": {
+    "flash_offset": 604,
+    "image_sections": [
+      {
+        "name": "kernel0",
+        "address": 262144,
+        "size": 53952,
+        "sha256": "f59bd0cc11e732f0d2a53492062f78472be09c6e05dec18e4c1c3526cdd93951",
+        "native_flash_offset": 294912
+      },
+      {
+        "name": "kernel1",
+        "address": 851968,
+        "size": 53888,
+        "sha256": "4abbc3a9115d8e793f5eb7fbdb230578dd266671ebc0812b3e9ed3b7525e0df4",
+        "native_flash_offset": 360448
+      },
+      {
+        "name": "main_fw_part1",
+        "address": 7798784,
+        "size": 1743904,
+        "sha256": "a386edd13d4c09b20d2f6e904e2398c6bfcb90c7349dd0ca15fd42e3c0727fe3",
+        "native_flash_offset": 1081344
+      },
+      {
+        "name": "main_fw_part2",
+        "address": 9542688,
+        "size": 6012128,
+        "sha256": "d2382304a5f4c5769a5fdb1ecfc7482178aaa6172cac126d4bbc2178af3924e2",
+        "native_flash_offset": 2825248
+      }
+    ]
+  },
+  "reset_release": {
+    "checks": [
+      {
+        "address": 65536,
+        "expected_hex": "18f09fe5"
+      }
+    ],
+    "mask": 67108864,
+    "register": 4294656200,
+    "source": 90,
+    "target": 65536
+  },
+  "generated_facts": {
+    "observation": {
+      "menu_active": 16768920,
+      "menu_node": 16768924,
+      "pending_mode": 16768928,
+      "readiness": {
+        "category_one": 16768932,
+        "category_two": 16768936,
+        "excluded_mask": 0,
+        "input_pending": 0,
+        "operation_alert_timer": 16768940,
+        "override_address": 16768944
+      },
+      "rec_mode": 3,
+      "setup_mode": 5,
+      "system_mode": 16768948,
+      "ui_mode": 16768952
+    }
   }
 }

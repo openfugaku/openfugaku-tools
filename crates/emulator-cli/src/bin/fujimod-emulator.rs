@@ -163,6 +163,7 @@ struct RunFlags {
     patch: Option<String>,
     stubs: Vec<String>,
     discovery: bool,
+    allow_custom_firmware: bool,
     manifest: Option<String>,
     watch_pcs: Option<String>,
     /// `--watch-every-entry`: record every entry of the `--watch-pcs` addresses.
@@ -195,7 +196,7 @@ enum Command {
     FirmwareFetch(firmware_fetch::Arguments),
 }
 
-/// Flags that take a value; `--gui`, `--discovery` and `--watch-every-entry` are switches.
+/// Flags that take a value; `--gui`, `--discovery`, `--allow-custom-firmware` and `--watch-every-entry` are switches.
 const VALUED: [&str; 30] = [
     "--camera",
     "--actions",
@@ -254,6 +255,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
         let switch = match key.as_str() {
             "--gui" => Some(&mut gui),
             "--discovery" => Some(&mut run.discovery),
+            "--allow-custom-firmware" => Some(&mut run.allow_custom_firmware),
             "--watch-every-entry" => Some(&mut run.watch_every_entry),
             _ => None,
         };
@@ -885,15 +887,18 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         (emulator::FirmwareInput::Library, emulator::RomRead::Required) => {
             library.files(&plan.firmware, true)
         }
-        (emulator::FirmwareInput::Files { update, boot_rom }, rom) => library.files_from(
-            &plan.firmware,
-            update,
-            if rom == emulator::RomRead::Skip {
+        (emulator::FirmwareInput::Files { update, boot_rom }, rom) => {
+            let boot_rom = if rom == emulator::RomRead::Skip {
                 None
             } else {
                 boot_rom.as_deref()
-            },
-        ),
+            };
+            if arguments.run.allow_custom_firmware {
+                library.files_from_allow_custom(&plan.firmware, update, boot_rom)
+            } else {
+                library.files_from(&plan.firmware, update, boot_rom)
+            }
+        }
     }
     .map_err(|error| error.to_string())?;
     if rom == emulator::RomRead::Required && files.boot_rom.is_none() {
@@ -1152,9 +1157,10 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             }
             if directory.is_some()
                 && now >= next_frame
+                && let Some(scanout_node) = status_report.scanout_node.as_deref()
                 && let Some(instance) = status_report.scanout_instance
             {
-                outputs.capture_rec(session, instance, now)?;
+                outputs.capture_rec(session, scanout_node, instance, now)?;
                 next_frame = now.saturating_add(boot::EXR2_TICKS_PER_SECOND / 30);
             }
             Ok(())

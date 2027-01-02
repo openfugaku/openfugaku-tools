@@ -384,4 +384,36 @@ mod result_tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn live_button_press_and_release_to_zero_reflect_while_running_and_restart_raises_irq() {
+        use crate::test_host::{advance, write};
+        let mut adc = Adc::new(Options {
+            start_irq: Some(InterruptLine::Core { core: 0, line: 72 }),
+            start_ticks: 4000,
+            inputs: [0, 0, 1023, 900, 485, 640, 0, 0],
+        })
+        .unwrap();
+        let mut host = TestHost::new();
+        // Configure channel mask + continuous scan (X100 mode 1), then start (bit 24).
+        write(&mut adc, &mut host, BASE + 4, 0x4000_0ff0);
+        write(&mut adc, &mut host, BASE + 4, 0x4100_0ff0);
+        advance(&mut adc, &mut host, 4000);
+        assert_eq!(host.irqs, [(0, 72)]);
+
+        // Press and release on ch6 (pull-down ladder: idle=0 <= 100, DOWN=598).
+        assert_eq!(read(&mut adc, &mut host, BASE + RESULTS + 6 * 4), 0);
+        adc.set_sample(6, 598).unwrap();
+        assert_eq!(read(&mut adc, &mut host, BASE + RESULTS + 6 * 4), 598);
+        adc.set_sample(6, 0).unwrap();
+        assert_eq!(read(&mut adc, &mut host, BASE + RESULTS + 6 * 4), 0);
+
+        // Stop (bit 25), reconfigure (clearing bit 24), and restart (bit 24) raises IRQ 72 again.
+        write(&mut adc, &mut host, BASE + 4, 0x4300_0ff0);
+        assert_eq!(read(&mut adc, &mut host, BASE + 4) & (1 << 26), 1 << 26);
+        write(&mut adc, &mut host, BASE + 4, 0x4000_0ff0);
+        write(&mut adc, &mut host, BASE + 4, 0x4100_0ff0);
+        advance(&mut adc, &mut host, 8000);
+        assert_eq!(host.irqs, [(0, 72), (0, 72)]);
+    }
 }

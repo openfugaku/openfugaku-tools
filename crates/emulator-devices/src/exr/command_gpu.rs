@@ -34,8 +34,11 @@ const RING_BASE: u64 = 0x80;
 const CHANNELS: usize = 8;
 const STATUS: usize = 0x10 / 4;
 const ENABLE: usize = 0x18 / 4;
-/// Descriptor flag (bit 26): raise the completion interrupt when this list is consumed.
+/// Descriptor flag (bit 25, flags 0xa): execute the channel's context state list at ring base (slot 0) before this list.
+const CONTEXT_FLAG: u32 = 1 << 25;
+/// Descriptor flag (bit 26, flags 0xc): raise the completion interrupt when this list is consumed.
 const INTERRUPT_FLAG: u32 = 1 << 26;
+const CONTEXT_SLOT_BYTES: usize = 0x1000;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +68,8 @@ struct List {
     due: u64,
     #[serde(default)]
     words: u64,
+    #[serde(default)]
+    context: bool,
     #[serde(default)]
     interrupt: bool,
 }
@@ -172,6 +177,7 @@ impl CommandGpu {
         let due = start
             .checked_add(words * self.options.ticks_per_word)
             .ok_or("EXR GPU list deadline overflow")?;
+        let context = descriptor & CONTEXT_FLAG != 0;
         let interrupt = descriptor & INTERRUPT_FLAG != 0;
         if interrupt && self.irq.is_none() {
             return Err("EXR GPU list asks for a completion interrupt, but none is wired".into());
@@ -182,6 +188,7 @@ impl CommandGpu {
             address,
             due,
             words,
+            context,
             interrupt,
         });
         Ok(())
@@ -197,6 +204,25 @@ impl CommandGpu {
             }
             let list = self.state.lists.remove(index);
             if self.options.render {
+                if !self.state.renderer.seeded() {
+                    self.state.renderer.seed(&self.options.render_registers)?;
+                }
+                if list.context {
+                    let ring = u64::from(
+                        self.state.registers[(RING_BASE / 4) as usize + list.channel * 2],
+                    );
+                    if ring != 0 {
+                        let mut ctx_bytes = vec![0u8; CONTEXT_SLOT_BYTES];
+                        cx.ram_read(ring, &mut ctx_bytes)?;
+                        let ctx_words: Vec<u32> = ctx_bytes
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                            .collect();
+                        self.state.renderer.execute_context(cx, &ctx_words)?;
+                    }
+                }
                 let mut bytes = vec![0u8; list.words as usize * 16];
                 cx.ram_read(list.address, &mut bytes)?;
                 let words: Vec<u32> = bytes
@@ -205,9 +231,6 @@ impl CommandGpu {
                     .iter()
                     .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                     .collect();
-                if !self.state.renderer.seeded() {
-                    self.state.renderer.seed(&self.options.render_registers)?;
-                }
                 self.state.renderer.execute(cx, &words)?;
             }
             if self.options.record_lists > 0 {
@@ -494,5 +517,52 @@ mod tests {
         let mut cx = host.cx();
         model.write(&mut cx, BASE + 0x40, 4, 15 << 28);
         assert!(cx.refusal().is_some());
+    }
+
+    #[test]
+    fn context_flag_loads_slot_zero_context_state_before_executing_list() {
+        let mut model = CommandGpu::new(
+            Options {
+                base: BASE,
+                ticks_per_word: 2,
+                setup_ticks: 10,
+                record_lists: 0,
+                render: true,
+                render_registers: vec![(0x200, 0x3000), (0x204, 16), (0x205, 3 | 3 << 16)],
+            },
+            None,
+        )
+        .unwrap();
+        let mut host = TestHost::new();
+        // Channel 0 ring base at 0x1000: slot 0 holds context state, slot 1 is the submitted list.
+        write(&mut model, &mut host, BASE + 0x80, 0x1000);
+        let ctx_words: [u32; 8] = [
+            0xffff_ffff,
+            0x2200_00f1,
+            0x4000_4000,
+            16,
+            3 | 3 << 16,
+            0x600,
+            0,
+            0xf000_0000,
+        ];
+        for (i, w) in ctx_words.iter().enumerate() {
+            host.ram[0x1000 + i * 4..0x1004 + i * 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let list_words: [u32; 4] = [0xffff_ffff, 0xf000_0000, 0xf000_0000, 0xf000_0000];
+        for (i, w) in list_words.iter().enumerate() {
+            host.ram[0x2000 + i * 4..0x2004 + i * 4].copy_from_slice(&w.to_le_bytes());
+        }
+        // Submit 1-unit list at slot 1 with flags=0xa (CONTEXT_FLAG set).
+        write(&mut model, &mut host, BASE + 0x40, 0xa << 24 | 1);
+        advance(&mut model, &mut host, 12);
+        assert_eq!(&host.ram[0x2000..0x2004], &[0; 4]);
+        // Slot 0's 0x200 surface address (0x4000_4000) was loaded into the renderer.
+        let saved = model.save();
+        let serialized = saved["renderer"].to_string();
+        assert!(
+            serialized.contains(&0x4000_4000u32.to_string()),
+            "expected slot 0 surface 0x4000_4000 in renderer state, got: {serialized}"
+        );
     }
 }

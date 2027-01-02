@@ -43,7 +43,7 @@ export default function App() {
   let split: MainScreen | undefined;
   const [runtime, setRuntime] = createSignal<ReturnType<typeof startSession>>();
   const [model, setModel] = createSignal('');
-  const [realTime, setRealTime] = createSignal(false);
+  const [realTime, setRealTime] = createSignal(true);
   const [tools, setTools] = createSignal<SessionTools>({ restartable: false });
   const [pointsPerInch, setPointsPerInch] = createSignal<number | null>(null);
   const [actualSize, setActualSize] = createSignal(

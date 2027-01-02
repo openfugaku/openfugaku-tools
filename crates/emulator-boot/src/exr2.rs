@@ -606,12 +606,12 @@ fn card_node(
             "kind": "blank",
             "options": {"sectors": EMPTY_SD_SLOT_SECTORS, "max_dirty_sectors": 1},
         });
-        let host = sd_host_node(selection, high_speed, empty, Value::Null, false)?;
+        let host = sd_host_node(selection, nodes, high_speed, empty, Value::Null, false)?;
         nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
         nodes.push(host);
         return Ok(());
     }
-    let host = sd_host_node(selection, high_speed, medium, pins, present)?;
+    let host = sd_host_node(selection, nodes, high_speed, medium, pins, present)?;
     set_contact_level(nodes, detect, present, present_high)?;
     set_contact_level(nodes, protect, protected, protected_high)?;
     nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
@@ -622,23 +622,59 @@ fn card_node(
 /// Sectors of the medium an empty SD host slot holds (2 GiB), never presented.
 const EMPTY_SD_SLOT_SECTORS: u32 = 0x40_0000;
 
+fn window_overlaps_nodes(nodes: &[Value], base: u64, size: u64) -> bool {
+    let end = base.saturating_add(size);
+    nodes.iter().any(|node| {
+        if node.get("name").and_then(Value::as_str) == Some("sd_clocks") {
+            return false;
+        }
+        node.get("windows")
+            .and_then(Value::as_array)
+            .is_some_and(|windows| {
+                windows.iter().any(|window| {
+                    let Some(w_base) = window.get("base").and_then(Value::as_u64) else {
+                        return false;
+                    };
+                    let Some(w_size) = window.get("size").and_then(Value::as_u64) else {
+                        return false;
+                    };
+                    let w_end = w_base.saturating_add(w_size);
+                    base < w_end && w_base < end
+                })
+            })
+    })
+}
+
 /// The SDHC card host node holding `card` in its slot. It replaces any
 /// clock-only node: it owns the SDHCI clock and reset windows.
 fn sd_host_node(
     selection: &ResolvedSelection,
+    nodes: &[Value],
     high_speed: bool,
     card: Value,
     pins: Value,
     present: bool,
 ) -> Result<Value, String> {
-    let windows = ["sdhci-card-0", "sdhci-card-2", "sdhci-card-1"]
+    let default_host = soc_block(selection, "sdhci-card-0")?;
+    let use_exrpro = window_overlaps_nodes(nodes, default_host.base, default_host.size)
+        && selection
+            .soc
+            .blocks
+            .iter()
+            .any(|block| block.id == "sdhci-exrpro-0");
+    let block_ids = if use_exrpro {
+        ["sdhci-exrpro-0", "sdhci-exrpro-2", "sdhci-exrpro-1"]
+    } else {
+        ["sdhci-card-0", "sdhci-card-2", "sdhci-card-1"]
+    };
+    let windows = block_ids
         .iter()
         .map(|id| {
             let block = soc_block(selection, id)?;
             Ok(json!({"base": block.base, "size": block.size}))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let host = soc_block(selection, "sdhci-card-0")?;
+    let host = soc_block(selection, block_ids[0])?;
     let interrupt = host
         .interrupts
         .iter()

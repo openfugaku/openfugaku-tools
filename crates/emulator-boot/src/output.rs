@@ -58,10 +58,11 @@ impl Outputs {
     pub fn capture_rec(
         &self,
         session: &fujimod_emulator_session::Session,
+        scanout_node: &str,
         instance: usize,
         sequence: u64,
     ) -> Result<(), String> {
-        let Some(frame) = session.scanout("scanout", instance, true, false)? else {
+        let Some(frame) = session.scanout(scanout_node, instance, true, false)? else {
             return Ok(());
         };
         let Some(rgb) = frame.rgb else {

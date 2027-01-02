@@ -51,6 +51,7 @@ fn setup() -> (Decompressor, Ram, [irq::InterruptController; 2]) {
                 arbitration: irq::Arbitration::Unique,
                 edge_latch: irq::EdgeLatch::Always,
                 level_edges: irq::LevelEdges::Ignored,
+                    default_software_priority: None,
             },
             irq::Wiring {
                 base: 0xfffb3000 + core as u64 * 4096,

@@ -433,13 +433,36 @@ impl Library {
         update: &Path,
         boot_rom: Option<&Path>,
     ) -> Result<FirmwareFiles, LibraryError> {
+        self.files_from_inner(firmware_id, update, boot_rom, false)
+    }
+
+    /// Read caller-named files with an explicit opt-in to bypass the catalog's
+    /// stock update size/SHA-256 check (for custom or patched test firmware).
+    /// The boot ROM, when provided, still requires an exact catalog match.
+    pub fn files_from_allow_custom(
+        &self,
+        firmware_id: &str,
+        update: &Path,
+        boot_rom: Option<&Path>,
+    ) -> Result<FirmwareFiles, LibraryError> {
+        self.files_from_inner(firmware_id, update, boot_rom, true)
+    }
+
+    fn files_from_inner(
+        &self,
+        firmware_id: &str,
+        update: &Path,
+        boot_rom: Option<&Path>,
+        allow_custom_update: bool,
+    ) -> Result<FirmwareFiles, LibraryError> {
         let firmware = self.firmware(firmware_id)?;
         let update_identity = firmware.update.as_ref().ok_or_else(|| {
             LibraryError::Missing(format!("firmware {firmware_id} has no update identity"))
         })?;
         let update_bytes = firmware_file::FirmwareBytes::new(read_input(update)?);
-        if update_bytes.bytes().len() as u64 != update_identity.size
-            || update_bytes.sha256() != update_identity.sha256
+        if !allow_custom_update
+            && (update_bytes.bytes().len() as u64 != update_identity.size
+                || update_bytes.sha256() != update_identity.sha256)
         {
             return Err(LibraryError::Mismatch {
                 path: update.to_owned(),
@@ -1146,6 +1169,34 @@ mod tests {
                 "{name}"
             );
         }
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_custom_update_is_refused_by_default_and_allowed_when_opted_in() {
+        let directory = temporary("custom-update-opt-in");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let custom = b"custom test firmware bytes";
+        let path = directory.join("custom.dat");
+        fs::write(&path, custom).unwrap();
+        let library = Library::without_directory().unwrap();
+        let error = library.files_from("x100-211", &path, None).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                LibraryError::Mismatch {
+                    kind: "stock update",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+        let allowed = library
+            .files_from_allow_custom("x100-211", &path, None)
+            .unwrap();
+        assert_eq!(allowed.update.bytes(), custom);
+        assert!(allowed.boot_rom.is_none());
         fs::remove_dir_all(&directory).unwrap();
     }
 }
