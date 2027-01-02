@@ -102,6 +102,43 @@ impl RectangleComposition {
 pub const MAIN_REQUIRED: [u32; 11] = [
     0, 0x10, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0xd4, 0xd8, 0xdc,
 ];
+/// Register 4 holds two mirror bits per plane, down in the low bit and across in
+/// the high one: video in bits 1:0, group 0 in 3:2 and group 1 in 5:4. Both bits
+/// turn the plane over. Mirroring the plane's whole canvas, so that a window's
+/// place is mirrored with its pixels, is a declared interpretation. Rectangles
+/// have no mirror bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Mirror {
+    down: bool,
+    across: bool,
+}
+impl Mirror {
+    const VIDEO: u32 = 0;
+    fn of(register: u32, shift: u32) -> Self {
+        Self {
+            down: register >> shift & 1 != 0,
+            across: register >> shift & 2 != 0,
+        }
+    }
+    fn group(register: u32, group: usize) -> Self {
+        Self::of(register, 2 + 2 * group as u32)
+    }
+    fn any(self) -> bool {
+        self.down || self.across
+    }
+    /// The pixel index on a `width` x `height` canvas of the plane's (x, y).
+    fn index(self, x: usize, y: usize, width: usize, height: usize) -> usize {
+        let x = if self.across { width - 1 - x } else { x };
+        let y = if self.down { height - 1 - y } else { y };
+        y * width + x
+    }
+    fn state(self) -> S {
+        S::dict(vec![
+            ("down", S::Bool(self.down)),
+            ("across", S::Bool(self.across)),
+        ])
+    }
+}
 pub fn address(address: u64, size: u32) -> Result<(usize, u32)> {
     for (i, b) in BASES.iter().enumerate() {
         if (*b..*b + 0x1000).contains(&address) {
@@ -414,6 +451,13 @@ impl Compositor {
         if (w * h) as i64 > self.max_pixels {
             return Err("Display pixel budget exceeded".into());
         }
+        let mirror = Mirror::of(r.get_or_zero(4), Mirror::VIDEO);
+        if mirror.across && clip_x * 2 + clip_w != cw || mirror.down && clip_y * 2 + clip_h != ch {
+            return Err(
+                "Whether mirrored video mirrors an off-center clipping rectangle is unmeasured"
+                    .into(),
+            );
+        }
         let origin = r.get_or_zero(0x24);
         // Nonidentity axes use the scaled-origin register with ten-bit
         // positions. Keep the independent destination origin for centered
@@ -482,6 +526,15 @@ impl Compositor {
                     pixels[(clip_x + clip_w) * 3..].fill(0);
                 }
             }
+            if mirror.any() {
+                let plane = rgb.clone();
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let (from, to) = ((y * cw + x) * 3, mirror.index(x, y, cw, ch) * 3);
+                        rgb[to..to + 3].copy_from_slice(&plane[from..from + 3]);
+                    }
+                }
+            }
         }
         let png = if let Some(rgb) = &rgb
             && encode
@@ -529,6 +582,9 @@ impl Compositor {
             ),
             ("limitations", S::List(limitations)),
         ]);
+        if mirror.any() {
+            state.set("mirrored", mirror.state());
+        }
         if placed {
             state.set(
                 "window_origin",
@@ -688,6 +744,7 @@ impl Compositor {
                 );
             }
             let scale = if orientation == 5 { 2 } else { 1 };
+            let mirror = Mirror::group(r.get_or_zero(4), c.layer);
             // Scaling applies to the window position as well as its dimensions.
             let x = ((c.origin >> 16) & 0x3fff) as usize * scale;
             let y = (c.origin & 0x3fff) as usize * scale;
@@ -745,7 +802,7 @@ impl Compositor {
                 for yy in 0..ph {
                     for xx in 0..pw {
                         let source = (yy / scale) * stride + (xx / scale) * 4;
-                        let target = (y + yy) * w + x + xx;
+                        let target = mirror.index(x + xx, y + yy, w, h);
                         let alpha = if yuv {
                             255
                         } else {
@@ -761,7 +818,7 @@ impl Compositor {
                 for yy in 0..ph {
                     for xx in 0..pw {
                         let source = (yy / scale) * stride + (xx / scale) * 4;
-                        let target = (y + yy) * w + x + xx;
+                        let target = mirror.index(x + xx, y + yy, w, h);
                         let numerator = if yuv {
                             255
                         } else {
@@ -798,7 +855,9 @@ impl Compositor {
                 }
             } else {
                 for yy in y..y + ph {
-                    covered[yy * w + x..yy * w + x + pw].fill(true);
+                    for xx in x..x + pw {
+                        covered[mirror.index(xx, yy, w, h)] = true;
+                    }
                 }
             }
             let mut s = c.plane_state();
@@ -819,6 +878,9 @@ impl Compositor {
                     "ABGR byte order, byte 0 straight alpha"
                 }),
             );
+            if mirror.any() {
+                s.set("mirrored", mirror.state());
+            }
             if scale != 1 {
                 s.set("scale", S::Int(scale as i64));
                 s.set(
@@ -844,8 +906,13 @@ impl Compositor {
             S::str("Ascending group 0 window order is a profile assumption"),
         ];
         limits.push(S::str(
-            "Panel timing, orientation/filter controls and HDMI PHY are not modeled",
+            "Panel timing, filter controls and HDMI PHY are not modeled",
         ));
+        if r.get_or_zero(4) & 0x3f != 0 {
+            limits.push(S::str(
+                "Mirrored planes mirror about the whole canvas; the center is unmeasured",
+            ));
+        }
         if backdrop {
             limits.push(S::str(
                 "Color behind transparent graphics uses the declared canvas backdrop",

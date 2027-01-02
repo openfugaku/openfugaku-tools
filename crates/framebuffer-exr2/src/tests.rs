@@ -220,3 +220,117 @@ fn every_group0_source_format_keeps_its_byte_order_or_refuses() {
         }
     }
 }
+
+/// A 4 x 2 canvas: full-canvas video of luma 10, 20, ... 80, a group 0 window at
+/// (0, 0) and a group 1 window at (1, 0), one pixel each.
+fn mirrored(pipe: usize, register: u32) -> Vec<u8> {
+    let mut model = model(4, 2, pipe);
+    for (offset, value) in [
+        (0, 1 | 11 << 24 | 3 << 20),
+        (4, register),
+        (0x1c, 0),
+        (0x20, 3 << 16 | 1),
+        (0x24, 0),
+        (0x28, 3 << 16 | 1),
+        (0x2c, 0x1000),
+        (0x30, 0),
+        (0xd4, 0x10001000),
+        (0xd8, 0),
+        (0xdc, 0),
+    ] {
+        put(&mut model, pipe, offset, value);
+    }
+    window(&mut model, pipe, 0, 0, 0x2000, [1, 1], 0, 128);
+    window(&mut model, pipe, 1, 0, 0x3000, [1, 1], 1 << 16, 128);
+    let mut memory = vec![0; 0x10000];
+    for pair in 0..4 {
+        let luma = 20 * pair as u8;
+        memory[0x1000 + pair * 4..0x1004 + pair * 4].copy_from_slice(&[
+            10 + luma,
+            20 + luma,
+            128,
+            128,
+        ]);
+    }
+    memory[0x2000..0x2004].copy_from_slice(&[200, 200, 200, 255]);
+    memory[0x3000..0x3004].copy_from_slice(&[255, 250, 250, 250]);
+    let rgb = render(&model, pipe, &memory).rgb.unwrap();
+    rgb.as_chunks::<3>()
+        .0
+        .iter()
+        .map(|pixel| pixel[1])
+        .collect()
+}
+
+#[test]
+fn register_4_mirrors_each_plane_about_the_canvas_by_its_own_bits() {
+    for pipe in 0..2 {
+        for (register, expected) in [
+            (0, [200, 250, 30, 40, 50, 60, 70, 80]),
+            // Video alone: down, across, both.
+            (0x01, [200, 250, 70, 80, 10, 20, 30, 40]),
+            (0x02, [200, 250, 20, 10, 80, 70, 60, 50]),
+            (0x03, [200, 250, 60, 50, 40, 30, 20, 10]),
+            // Group 0 alone.
+            (0x04, [10, 250, 30, 40, 200, 60, 70, 80]),
+            (0x08, [10, 250, 30, 200, 50, 60, 70, 80]),
+            (0x0c, [10, 250, 30, 40, 50, 60, 70, 200]),
+            // Group 1 alone.
+            (0x10, [200, 20, 30, 40, 50, 250, 70, 80]),
+            (0x20, [200, 20, 250, 40, 50, 60, 70, 80]),
+            (0x30, [200, 20, 30, 40, 50, 60, 250, 80]),
+        ] {
+            assert_eq!(mirrored(pipe, register), expected, "{register:#x}");
+        }
+    }
+}
+
+#[test]
+fn a_mirrored_window_is_covered_where_it_shows() {
+    // Without a backdrop, a frame is complete only where its planes lie.
+    let mut model = model(2, 1, 1);
+    model.backdrop_profile = None;
+    put(&mut model, 1, 0, 11 << 24 | 3 << 20);
+    put(&mut model, 1, 4, 0x20);
+    window(&mut model, 1, 0, 0, 0x2000, [1, 1], 0, 128);
+    let memory = vec![255; 0x10000];
+    for (origin, complete) in [(0, true), (1 << 16, false)] {
+        window(&mut model, 1, 1, 0, 0x3000, [1, 1], origin, 128);
+        for pixels in [false, true] {
+            let mut read = |_: u64, count: usize| Ok(memory[..count].to_vec());
+            let mut observation = Observation {
+                read: &mut read,
+                diagnostic_hashes: true,
+            };
+            let frame = model.frame(1, 0, pixels, &mut observation);
+            assert_eq!(frame.is_ok(), complete, "{origin:#x} {pixels}");
+        }
+    }
+}
+
+#[test]
+fn mirrored_video_refuses_an_off_center_clipping_rectangle() {
+    let mut model = model(4, 2, 1);
+    for offset in MAIN_REQUIRED.iter().filter(|offset| **offset != 0x10) {
+        put(&mut model, 1, u64::from(*offset), 0);
+    }
+    for (offset, value) in [
+        (0, 1),
+        (0x1c, 1 << 16),
+        (0x20, 2 << 16 | 1),
+        (0x28, 3 << 16 | 1),
+        (0xd4, 0x10001000),
+    ] {
+        put(&mut model, 1, offset, value);
+    }
+    for (register, accepted) in [(0, true), (1, true), (2, false), (3, false)] {
+        put(&mut model, 1, 4, register);
+        let mut read = |_: u64, count: usize| Ok(vec![0; count]);
+        let mut observation = Observation {
+            read: &mut read,
+            diagnostic_hashes: true,
+        };
+        let frame = model.frame(1, 0, true, &mut observation);
+        assert_eq!(frame.is_ok(), accepted, "{register}");
+    }
+}
