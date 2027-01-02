@@ -6,10 +6,6 @@
   "inputs": [
     {
       "id": "row-2",
-      "target": {
-        "kind": "connection",
-        "connection_id": "sd-card-detect"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "sd-card-detect",
@@ -22,10 +18,6 @@
     },
     {
       "id": "row-3",
-      "target": {
-        "kind": "connection",
-        "connection_id": "sd-card-2-detect"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "sd-card-2-detect",
@@ -38,10 +30,6 @@
     },
     {
       "id": "row-4",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-0-0",
@@ -57,10 +45,6 @@
     },
     {
       "id": "row-5",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-0-1",
@@ -76,10 +60,6 @@
     },
     {
       "id": "row-10",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.down"
-      },
       "electrical": {
         "kind": "adc_conjunction",
         "terms": [
@@ -103,10 +83,6 @@
     },
     {
       "id": "row-11",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.left"
-      },
       "electrical": {
         "kind": "adc_conjunction",
         "terms": [
@@ -130,10 +106,6 @@
     },
     {
       "id": "row-12",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.right"
-      },
       "electrical": {
         "kind": "adc_conjunction",
         "terms": [
@@ -157,10 +129,6 @@
     },
     {
       "id": "row-13",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.up"
-      },
       "electrical": {
         "kind": "adc_conjunction",
         "terms": [
@@ -184,10 +152,6 @@
     },
     {
       "id": "row-18",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick"
-      },
       "electrical": {
         "kind": "adc_conjunction",
         "terms": [
@@ -252,27 +216,7 @@
       "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, key 71 = 8DIR_PUSH) enters state 5 (callback 0x0123c108 returns 1) when GPIO 7.9 is low and ADC channel 9 lies outside all eight calibrated direction bands in table 0x01812760."
     },
     {
-      "id": "row-20",
-      "target": {
-        "kind": "control",
-        "control_id": "q_button"
-      },
-      "basis": "GFX100S 2.13 scanner row 20 (K_Q, ADC channel 3 callback 0x0123cc88) is the rear Q button."
-    },
-    {
-      "id": "row-22",
-      "target": {
-        "kind": "control",
-        "control_id": "ael_button"
-      },
-      "basis": "GFX100S 2.13 scanner row 22 (AE-LOCK, ADC channel 3 callback 0x0123cb60) is the rear AEL button."
-    },
-    {
       "id": "row-25",
-      "target": {
-        "kind": "control",
-        "control_id": "delete_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-6-2",
@@ -285,10 +229,6 @@
     },
     {
       "id": "row-33",
-      "target": {
-        "kind": "control",
-        "control_id": "drive_button"
-      },
       "electrical": {
         "kind": "gpio",
         "connection_id": "controls-gpio-6-1",
