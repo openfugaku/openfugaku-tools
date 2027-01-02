@@ -6,11 +6,15 @@
 //! every packed 4:2:2 run encodes it
 //! (`fujimod_emulator_imaging::frame::host_still_422`) at its programmed size,
 //! written into the programmed source window first. This is a functional
-//! shortcut: sensor readout and the develop blocks (PPFP, IIFP, RIFP, RESZ,
-//! RZL2, MIX, RTCH) are completion stubs that write no pixels, so without it
-//! the JPEG source buffer stays zero. The picture is a host input outside the
-//! checkpoint. With `XT5_STILL_PATH=real` RIFP, RESZ
-//! and RZL2 are modelled and the shortcut supplies no encode.
+//! shortcut: the sensor readout is not modelled, and without the real still
+//! path no develop block puts a picture into the JPEG source buffers. RESZ
+//! still scales, but its input is empty; the other blocks (PPFP, IIFP, RIFP,
+//! RZL2, MIX, RTCH) are completion stubs that write no pixels. So without a
+//! picture a run finds zeros, or the picture an earlier run wrote. It then
+//! encodes flat grey, the level the runs declare for the live view.
+//! The picture is a host input outside the checkpoint. With
+//! `XT5_STILL_PATH=real` RIFP, RESZ and RZL2 are modelled and every run
+//! encodes the source buffer as it is.
 use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
 use fujimod_emulator_ip::jpeg::{Decoder, Encoder, Registers, WINDOW};
 
@@ -53,21 +57,24 @@ pub fn register_decoder(bus: &mut DeviceGraph, window: &DeviceWindow) -> Result<
     Ok(())
 }
 
+/// The XP5 JPEG encoder; `real` is the choice of `XT5_STILL_PATH` (module notes).
+fn encoder(base: u64, irq: u32, run_ticks: u64, real: bool) -> Result<Encoder, String> {
+    let encoder = Encoder::new("xp5-jpeg-encoder", base, irq, run_ticks, Registers::Wide)?
+        .with_scene(fujimod_emulator_imaging::frame::host_still_422);
+    Ok(if real {
+        encoder
+    } else {
+        encoder.with_grey_without_picture()
+    })
+}
+
 pub fn register(bus: &mut DeviceGraph, window: &DeviceWindow) -> Result<(), String> {
     let (irq, run_ticks) = options(window, "encoder")?;
+    let real = fujimod_emulator_imaging::frame::still_path_real();
     bus.register(
         window.base,
         window.size,
-        Box::new(
-            Encoder::new(
-                "xp5-jpeg-encoder",
-                window.base,
-                irq,
-                run_ticks,
-                Registers::Wide,
-            )?
-            .with_scene(fujimod_emulator_imaging::frame::host_still_422),
-        ),
+        Box::new(encoder(window.base, irq, run_ticks, real)?),
     )?;
     Ok(())
 }
@@ -120,14 +127,9 @@ mod tests {
         e.read(&mut cx, BASE + offset, 4) as u32
     }
 
-    /// A run of a 256x96 window at (16, 8) of a zero (flat green) buffer
-    /// encodes the colour bars, and leaves them in the source window.
-    #[test]
-    fn a_run_with_the_host_scene_encodes_the_colour_bars() {
-        let (width, height) = (256usize, 96usize);
-        let mut e = Encoder::new("xp5-jpeg-encoder", BASE, 207, 10, Registers::Wide)
-            .unwrap()
-            .with_scene(bars);
+    /// Runs `e` on a `width` x `height` window at (16, 8) of a zero (flat green) buffer.
+    /// Returns the decoded picture and the host.
+    fn encode_zero_buffer(mut e: Encoder, width: usize, height: usize) -> (Vec<u8>, RecordingHost) {
         let mut h = RecordingHost {
             ram: vec![0; 1 << 20],
             ram_base: RAM,
@@ -156,6 +158,28 @@ mod tests {
         let (ycc, w, hh) =
             fujimod_emulator_image_codecs::jpeg::decode(&stream, 1024, 1024).unwrap();
         assert_eq!((w, hh), (width, height));
+        (ycc, h)
+    }
+
+    /// A board that shows no picture encodes the grey of its live view; with the real still
+    /// path the zero buffer is encoded as it is.
+    #[test]
+    fn a_run_without_a_picture_encodes_grey_unless_the_still_path_is_real() {
+        for (real, level) in [(false, 128), (true, 0)] {
+            let e = super::encoder(BASE, 207, 10, real).unwrap();
+            let (ycc, _) = encode_zero_buffer(e, 256, 96);
+            assert!(ycc.iter().all(|v| v.abs_diff(level) <= 1), "real: {real}");
+        }
+    }
+
+    /// The colour bars replace the zero buffer and stay in the source window.
+    #[test]
+    fn a_run_with_the_host_scene_encodes_the_colour_bars() {
+        let (width, height) = (256usize, 96usize);
+        let e = super::encoder(BASE, 207, 10, false)
+            .unwrap()
+            .with_scene(bars);
+        let (ycc, h) = encode_zero_buffer(e, width, height);
         // Sample the middle of each bar in the top half.
         for (bar, rgb) in BARS.iter().enumerate() {
             let (x, y) = (bar * width / 8 + width / 16, height / 4);

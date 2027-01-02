@@ -41,7 +41,10 @@
 //! left there. This bypasses the sensor readout and the develop blocks, which
 //! are not modeled; it only puts a host-chosen picture at the right geometry
 //! into every encode (main image, thumbnails, ResizeComp). The source is a
-//! host input outside the device state and the run definition.
+//! host input outside the device state and the run definition. When it gives
+//! none, an encoder built with [`Encoder::with_grey_without_picture`] encodes
+//! flat grey for a source window that holds only zeros or still holds the
+//! picture an earlier run wrote there.
 //!
 //! Decoder (X-Processor Pro contract). Initialization writes 1 to +0x118 and
 //! waits for status bit 16; status +0x04 is write-1-to-clear. A run reads the
@@ -188,6 +191,21 @@ struct State {
     status: u32,
     stream: u32,
     runs: u64,
+    /// Digest of the host picture last written to each source address
+    /// ([`Encoder::with_grey_without_picture`] only).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pictures: BTreeMap<u64, u64>,
+}
+/// A digest of a source window's bytes, stable across hosts and builds.
+fn digest(bytes: &[u8]) -> u64 {
+    let (words, rest) = bytes.as_chunks::<8>();
+    let step =
+        |hash: u64, word: u64| (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    let hash = words.iter().fold(bytes.len() as u64, |hash, word| {
+        step(hash, u64::from_le_bytes(*word))
+    });
+    rest.iter()
+        .fold(hash, |hash, byte| step(hash, (*byte).into()))
 }
 pub struct Encoder {
     name: &'static str,
@@ -197,6 +215,8 @@ pub struct Encoder {
     registers: Registers,
     /// Host picture source; not part of the device state.
     scene: Option<SceneSource>,
+    /// Encode flat grey when the source window holds no picture; not part of the device state.
+    grey_without_picture: bool,
     /// Diagnostics already logged; not part of the device state.
     noted: u8,
     state: State,
@@ -222,6 +242,7 @@ impl Encoder {
             ticks,
             registers,
             scene: None,
+            grey_without_picture: false,
             noted: 0,
             state: State::default(),
         })
@@ -232,8 +253,17 @@ impl Encoder {
         self.scene = Some(scene);
         self
     }
+    /// Encodes flat grey for a packed 4:2:2 run of the wide contract that gets
+    /// no host scene and whose source window holds only zeros or exactly the
+    /// host scene an earlier run wrote there, for a board whose develop blocks
+    /// write no pixels. Any other source is encoded as it is.
+    pub fn with_grey_without_picture(mut self) -> Self {
+        self.grey_without_picture = true;
+        self
+    }
     /// The run's source: the host scene, written into the source window, or
-    /// the window as the firmware left it.
+    /// the window as the firmware left it, or flat grey in its place
+    /// ([`Self::with_grey_without_picture`]).
     fn scene_or_source(
         &mut self,
         cx: &mut Cx<'_>,
@@ -245,7 +275,19 @@ impl Encoder {
             .and_then(|scene| scene(cx, width, height))
             .filter(|scene| scene.len() == width * height * 2)
         else {
-            return self.source(cx, width, height);
+            let mut source = self.source(cx, width, height)?;
+            let base = self.address(SOURCE, SOURCE_HIGH);
+            if self.grey_without_picture
+                && (source.iter().all(|&byte| byte == 0)
+                    || self.state.pictures.get(&base) == Some(&digest(&source)))
+            {
+                cx.log(&format!(
+                    "{}: no picture for source {base:#x} ({width}x{height}); encoding flat grey",
+                    self.name
+                ));
+                source.fill(128);
+            }
+            return Ok(source);
         };
         let origin = self.word(WINDOW_ORIGIN);
         let (x, y) = ((origin & 0xffff) as usize, (origin >> 16) as usize);
@@ -271,6 +313,8 @@ impl Encoder {
                 NOTED_SCENE_WRITE,
                 &format!("{name}: host scene not written to the source buffer ({error}); encoding it anyway"),
             );
+        } else if self.grey_without_picture {
+            self.state.pictures.insert(base, digest(&scene));
         }
         Ok(scene)
     }
@@ -1459,6 +1503,63 @@ mod tests {
             let (ycc, width, height) = decode(&stream, 64, 64).unwrap();
             assert_eq!((width, height), (32, 16));
             assert!(ycc.iter().all(|&v| v.abs_diff(128) <= 1));
+        }
+
+        #[test]
+        fn only_an_empty_source_window_encodes_grey() {
+            // A 32x16 window at (8, 4) of a picture that is zero inside it, or all but one byte.
+            let stream = |mut e: Encoder, inside: u8| {
+                let mut h = host();
+                let mut source = picture(48, 32, 8, 4, 32, 16);
+                for line in 4..20 {
+                    source[(line * 48 + 8) * 2..][..64].fill(0);
+                }
+                source[(19 * 48 + 39) * 2 + 1] = inside;
+                h.ram[0x1000..0x1000 + source.len()].copy_from_slice(&source);
+                program(&mut e, &mut h, 16 << 16 | 32, 4 << 16 | 8, 48, true);
+                run(&mut e, &mut h)
+            };
+            let (ycc, width, height) =
+                decode(&stream(encoder().with_grey_without_picture(), 0), 64, 64).unwrap();
+            assert_eq!((width, height), (32, 16));
+            assert!(ycc.iter().all(|&v| v.abs_diff(128) <= 1));
+            // Not asked for, an empty window stays the zero picture.
+            let (ycc, ..) = decode(&stream(encoder(), 0), 64, 64).unwrap();
+            assert!(ycc.iter().all(|&v| v <= 1));
+            // A single byte somebody wrote keeps the source as it is.
+            assert_eq!(
+                stream(encoder().with_grey_without_picture(), 200),
+                stream(encoder(), 200)
+            );
+        }
+
+        #[test]
+        fn a_picture_left_in_the_source_window_encodes_grey() {
+            fn scene(_: &Cx<'_>, width: usize, height: usize) -> Option<Vec<u8>> {
+                Some(picture(width, height, 0, 0, width, height))
+            }
+            let grey = |stream: &[u8]| {
+                let (ycc, ..) = decode(stream, 64, 64).unwrap();
+                ycc.iter().all(|&v| v.abs_diff(128) <= 1)
+            };
+            let mut e = encoder().with_scene(scene).with_grey_without_picture();
+            let mut h = host();
+            program(&mut e, &mut h, 16 << 16 | 32, 0, 32, true);
+            assert!(!grey(&run(&mut e, &mut h)));
+            // The picture is gone from the host and still in the window: grey, every time, and
+            // after a restored snapshot.
+            e.scene = None;
+            for _ in 0..2 {
+                program(&mut e, &mut h, 16 << 16 | 32, 0, 32, true);
+                assert!(grey(&run(&mut e, &mut h)));
+                let saved = e.checkpoint().unwrap();
+                e = encoder().with_grey_without_picture();
+                e.restore_checkpoint(&saved).unwrap();
+            }
+            // One byte written over it makes it the firmware's picture.
+            h.ram[0x1000] ^= 0x40;
+            program(&mut e, &mut h, 16 << 16 | 32, 0, 32, true);
+            assert!(!grey(&run(&mut e, &mut h)));
         }
 
         #[test]
