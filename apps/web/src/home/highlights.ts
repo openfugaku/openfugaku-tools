@@ -1,5 +1,6 @@
-/** The home page's short list for one release day. Its version must match the newest
- * release, so an old list disappears instead of describing a later release. */
+/** The home page's short list, picked by hand for one release day. The home page keeps the
+ * last list and names its release once a newer one is out; other pages show it only with
+ * the release it describes. */
 export const highlights: {
   release: string;
   items: readonly { models: readonly string[]; title: string; text: string }[];

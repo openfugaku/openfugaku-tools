@@ -23,10 +23,13 @@ import { buildCard } from './build';
 import { InstallSteps } from '../../install/InstallSteps';
 import { initialCameraSelection } from './selection';
 import { latestReleasePath } from '../../bodies/routes';
+import '../../releases/release.css';
 import './sd-card.css';
 
 export function SdBootV2Download(props: {
   selection?: { params: URLSearchParams; onChange: (models: readonly string[]) => void };
+  /** Download on the page itself: recipes and installation steps stay folded. */
+  direct?: boolean;
   release?: ReleaseFiles & {
     firmwareTags?: Record<string, string>;
     processorTags?: Record<string, string>;
@@ -45,8 +48,13 @@ export function SdBootV2Download(props: {
     return releaseCameras(firmwares, props.catalog, card());
   });
   const [editedIds, setEditedIds] = createSignal<ReadonlySet<string>>();
+  /** The home page starts without a camera, and lists only the ones picked. */
+  const picking = () => !!props.direct && !props.selection?.params.has('body');
+  const [adding, setAdding] = createSignal(false);
   const initial = createMemo(() =>
-    initialCameraSelection(cameras(), card(), props.selection?.params),
+    picking()
+      ? { ids: new Set<string>(), error: undefined }
+      : initialCameraSelection(cameras(), card(), props.selection?.params),
   );
   const chosenIds = () => editedIds() ?? initial().ids;
   const [excluded, setExcludedPaths] = createSignal<ReadonlySet<string>>(new Set());
@@ -115,14 +123,18 @@ export function SdBootV2Download(props: {
     setError('');
   }
   const requested = new Set<string>();
-  createEffect(chosen, (selection) => {
-    if (!props.selection || !selection.length || !props.release) return;
-    for (const camera of selection) {
-      if (rootFilesOnly(camera)) continue;
-      const { id } = camera;
+  const wanted = () => {
+    const { release } = props;
+    if (!props.selection || !release) return [];
+    return chosen()
+      .filter((camera) => !rootFilesOnly(camera))
+      .map(({ id }) => ({ id, base: sdBootV2AssetBase(release, id) }));
+  };
+  createEffect(wanted, (cameras) => {
+    for (const { id, base } of cameras) {
       if (requested.has(id)) continue;
       requested.add(id);
-      void loadOtaRelease(sdBootV2AssetBase(props.release, id), id)
+      void loadOtaRelease(base, id)
         .catch((reason: unknown) => Error(shownError(reason)))
         .then((value) => setReleases((map) => new Map(map).set(id, value)));
     }
@@ -167,15 +179,35 @@ export function SdBootV2Download(props: {
     return failed?.message ?? plan().problems[0] ?? '';
   };
 
+  /** On a camera's page, leave out the cameras that can't share its SD card. */
+  const sharing = () => cameras().filter((camera) => !blocked().has(camera.id));
+  const listed = () => (!props.direct ? cameras() : picking() && !adding() ? chosen() : sharing());
+  const byModel = () =>
+    [...cameras()].sort((a, b) => a.model.localeCompare(b.model, 'en', { numeric: true }));
   const choices = () => (
     <>
       <fieldset disabled={busy()}>
-        <legend>Cameras</legend>
+        <legend>{picking() && !adding() ? 'Your camera' : 'Cameras'}</legend>
         <Show
           when={cameras().length}
           fallback={<p role="status">No SD card downloads available.</p>}
         >
-          <For each={cameras()} keyed={(camera) => camera.id}>
+          <Show when={picking() && !chosen().length}>
+            <select
+              class="sd-pick"
+              aria-label="Your camera"
+              onChange={(event) => {
+                const camera = cameras().find(({ id }) => id === event.currentTarget.value);
+                if (camera) choose(camera, true);
+              }}
+            >
+              <option value="">Choose your camera</option>
+              <For each={byModel()}>
+                {(camera) => <option value={camera.id}>{camera.model}</option>}
+              </For>
+            </select>
+          </Show>
+          <For each={picking() && !chosen().length ? [] : listed()} keyed={(camera) => camera.id}>
             {(camera) => (
               <label class="sd-camera">
                 <input
@@ -193,6 +225,19 @@ export function SdBootV2Download(props: {
               </label>
             )}
           </For>
+          <Show when={picking() && chosen().length && sharing().length > 1}>
+            <button
+              type="button"
+              class="release-options sd-add"
+              aria-expanded={adding() ? 'true' : 'false'}
+              onClick={() => setAdding(!adding())}
+            >
+              {adding() ? 'Done' : 'Add another camera'}
+            </button>
+            <Show when={adding() && blocked().size}>
+              <p class="sd-separate">{blocked().size} other cameras need their own SD card.</p>
+            </Show>
+          </Show>
         </Show>
       </fieldset>
       <Show when={!editedIds() && initial().error}>
@@ -325,6 +370,10 @@ export function SdBootV2Download(props: {
         }
       >
         <div class="home-sd-card">
+          <Show when={props.direct}>
+            <img src="/brand.png" alt="Fujimod" width="88" height="22" />
+            <p>Runs from your SD card. Your camera’s own firmware stays unchanged.</p>
+          </Show>
           {choices()}
           {recipeOptions()}
         </div>
@@ -339,7 +388,16 @@ export function SdBootV2Download(props: {
             void your warranty. We are not responsible for any damages to your camera.
           </p>
         </div>
-        <Show when={chosen().length}>{steps()}</Show>
+        <Show when={chosen().length}>
+          <Show when={props.direct} fallback={steps()}>
+            <a
+              class="home-release-link"
+              href={latestReleasePath(...chosen().map((c) => c.model)) + '#installation'}
+            >
+              Installation steps ›
+            </a>
+          </Show>
+        </Show>
       </Show>
     </section>
   );

@@ -4,8 +4,8 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium, webkit, devices } from 'playwright';
 import { unzipSync, strFromU8 } from 'fflate';
+import { releaseBody } from '../src/bodies/routes.ts';
 import { manualPageAt } from '../src/docs/manual-data.ts';
-import { personalNoteDate } from '../src/personal-note.ts';
 import { loadRelease } from '../src/patch/release.ts';
 import {
   loadOtaRelease,
@@ -47,7 +47,7 @@ for (const engine of [chromium, webkit]) {
           errors.push(message.text());
       });
       assert.equal((await page.goto(base))?.status(), 200);
-      await page.locator('.sd-camera').first().waitFor();
+      await page.locator('.sd-pick').waitFor();
       const nav = page.getByRole('navigation', { name: 'Pages' });
       const more = nav.getByRole('button', { name: 'More' });
       const secondary = nav.getByRole('link', { name: 'Recovery' });
@@ -57,10 +57,10 @@ for (const engine of [chromium, webkit]) {
         const tops = await nav
           .locator('a:visible, button:visible')
           .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
-        assert.equal(tops.length, 5);
+        assert.equal(tops.length, 6);
         assert.equal(new Set(tops).size, 1);
         await more.tap();
-        assert.equal(await nav.getByRole('link').count(), 8);
+        assert.equal(await nav.getByRole('link').count(), 9);
         assert.ok(await secondary.isVisible());
         await more.tap();
         assert.equal(await secondary.isVisible(), false);
@@ -71,9 +71,9 @@ for (const engine of [chromium, webkit]) {
       const sections = await page.locator('main').evaluate((main) => {
         const selectors = [
           '.release-personal-note',
-          '.home-reels',
+          '.released-cameras',
           '.home-release',
-          '#workspace',
+          '.home-reels',
           '#camera-table',
         ];
         return selectors.map((selector) =>
@@ -90,16 +90,35 @@ for (const engine of [chromium, webkit]) {
         ['reel-shooting', 'reel-looks', 'reel-controls'],
       );
       assert.equal(await page.locator('#controls').count(), 1);
+      assert.equal(await page.locator('#workspace').isVisible(), false);
+      await page.evaluate(() => (location.hash = '#software'));
+      await page.locator('#workspace').waitFor();
+      // Links to the emulator also work on a fresh page.
+      for (const [link, shown] of [
+        ['?scenario=x70-idle', '#workspace'],
+        ['#software', '#workspace'],
+      ]) {
+        await page.goto('about:blank');
+        await page.goto(new URL(link, base).href);
+        await page.locator(shown).waitFor();
+      }
+      await page.goto('about:blank');
+      await page.goto(base);
+      await page.locator('.sd-pick').waitFor();
+      assert.equal(await page.locator('#workspace').isVisible(), false);
       const sectionGeometry = await page.locator('.home-release-notes').boundingBox();
       const cardGeometry = await page.locator('.home-download').boundingBox();
       assert.ok(sectionGeometry && cardGeometry);
       if (mobile) assert.ok(cardGeometry.y < sectionGeometry.y);
       else assert.ok(cardGeometry.x > sectionGeometry.x);
-      assert.equal(
-        await page.locator('.release-personal-note time').getAttribute('datetime'),
-        personalNoteDate,
-      );
-      const published = await page.locator('.home-release-title time').getAttribute('datetime');
+      const noted = await page
+        .locator('.release-personal-note time')
+        .first()
+        .getAttribute('datetime');
+      assert.ok(noted && Number.isFinite(Date.parse(noted)));
+      const published = await page
+        .locator('.home-release .home-release-title time')
+        .getAttribute('datetime');
       assert.ok(published && Number.isFinite(Date.parse(published)));
       assert.equal(await page.locator('.home-release-notes .release-notes').count(), 0);
       assert.equal(
@@ -115,9 +134,9 @@ for (const engine of [chromium, webkit]) {
           .evaluate((notes) => notes.scrollHeight <= notes.clientHeight),
         'Release notes use the page scroll',
       );
-      assert.match(await page.locator('.home-sd-card').innerText(), /lives on your SD card/);
+      assert.match(await page.locator('.home-sd-card').innerText(), /Runs from your SD card/);
       assert.equal(await page.locator('.home-release-notes a[href="/releases"]').count(), 1);
-      const releaseHeading = page.locator('.home-release-title');
+      const releaseHeading = page.locator('.home-release .home-release-title');
       const title = await releaseHeading.evaluate((heading) =>
         heading.firstChild?.textContent?.trim(),
       );
@@ -188,9 +207,8 @@ for (const engine of [chromium, webkit]) {
           }, time);
         for (const cue of reel.cues) {
           await seek((cue.start + cue.end) / 2);
-          const caption = figure.locator('.home-reel-caption');
-          await caption.waitFor();
-          assert.equal(await caption.innerText(), cue.text);
+          // The caption follows the video's next time update, not the seek itself.
+          await figure.locator('.home-reel-caption').getByText(cue.text, { exact: true }).waitFor();
         }
         if (engine === chromium && !mobile) {
           const cue = reel.cues.at(-1)!;
@@ -207,8 +225,11 @@ for (const engine of [chromium, webkit]) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
       const camera = page.locator('.sd-camera input');
-      assert.equal(await camera.count(), release.firmwares.length);
-      assert.ok(await camera.first().isChecked());
+      const picker = page.locator('.sd-pick');
+      const offered = await picker.locator('option').allTextContents();
+      assert.equal(await camera.count(), 0);
+      assert.ok(offered.length > 1);
+      assert.equal(await page.locator('.released-row a').count(), offered.length - 1);
       assert.match(
         await page.locator('.home-reels').innerText(),
         new RegExp(`\\b${recipes.length} RECIPES\\b`),
@@ -216,7 +237,7 @@ for (const engine of [chromium, webkit]) {
       if (engine === chromium && !mobile) {
         for (const [selector, name] of [
           ['.home-reels', 'reels-and-sd-card'],
-          ['#software', 'emulator-top'],
+          ['.home-release', 'download'],
         ]) {
           await page
             .locator(selector)
@@ -249,37 +270,39 @@ for (const engine of [chromium, webkit]) {
         await tooltip.waitFor({ state: 'detached' });
       }
 
-      for (const input of await camera.all()) await input.check();
-      await page.locator('.home-release-link').click();
+      await picker.selectOption({ label: offered[1] });
+      const another = page.getByRole('button', { name: 'Add another camera' });
+      if (await another.count()) {
+        await another.click();
+        for (const input of await camera.all()) if (await input.isEnabled()) await input.check();
+      }
+      const chosen = await page.locator('.sd-camera input:checked').count();
+      await page.locator('.home-download .home-release-link').click();
       await page.waitForURL((url) => url.pathname === '/releases/latest/');
-      assert.equal(
-        new URL(page.url()).searchParams.getAll('body').length,
-        release.firmwares.length,
-      );
+      assert.equal(new URL(page.url()).searchParams.getAll('body').length, chosen);
       const notes = page.locator('.home-release-notes');
       await notes.waitFor();
       const install = page.locator('#installation');
       assert.ok((await notes.boundingBox())!.y < (await install.boundingBox())!.y);
-      await page.locator('.release-heading a').click();
+      await page.locator('.release-heading a[href$="#installation"]').click();
       assert.ok(await install.evaluate((el) => el.getBoundingClientRect().top < 30));
       await page.locator('.release-options').click();
-      assert.equal(
-        await page.locator('.sd-camera input:checked').count(),
-        release.firmwares.length,
-      );
+      assert.equal(await page.locator('.sd-camera input:checked').count(), chosen);
       assert.equal(await page.locator('dialog[open]').count(), 0);
-      if (release.firmwares.length > 1) {
-        await camera.first().uncheck();
-        await page.waitForURL(
-          (url) => url.searchParams.getAll('body').length === release.firmwares.length - 1,
+      if (chosen > 1) {
+        // Cameras that need another SD card stay in the list, unchecked.
+        const selected = camera.nth(
+          await camera.evaluateAll((inputs: HTMLInputElement[]) =>
+            inputs.findIndex((input) => input.checked),
+          ),
         );
+        await selected.uncheck();
+        await page.waitForURL((url) => url.searchParams.getAll('body').length === chosen - 1);
         await page.reload();
         await page.locator('.release-options').click();
-        assert.equal(await camera.first().isChecked(), false);
-        await camera.first().check();
-        await page.waitForURL(
-          (url) => url.searchParams.getAll('body').length === release.firmwares.length,
-        );
+        assert.equal(await selected.isChecked(), false);
+        await selected.check();
+        await page.waitForURL((url) => url.searchParams.getAll('body').length === chosen);
       }
       const recipeGroup = page.getByRole('group', { name: 'Recipes' });
       const recipeToggle = recipeGroup.getByRole('checkbox', { name: /^Recipes/ });
@@ -313,11 +336,20 @@ for (const engine of [chromium, webkit]) {
         assert.equal(file.suggestedFilename(), `fujimod-sd-card-${release.release}.zip`);
         const files = unzipSync(new Uint8Array(await readFile(await file.path())));
         assert.equal(files[recipes[0].path], undefined, 'An unchecked recipe is excluded');
+        const requested: string[] = new URL(page.url()).searchParams.getAll('body');
+        const selectedFirmwares: typeof release.firmwares = release.firmwares.filter(({ model }) =>
+          requested.includes(releaseBody(model)),
+        );
+        assert.equal(selectedFirmwares.length, chosen);
         for (const asset of release.sd_card_files ?? []) {
+          // Boot files go only on the chosen cameras' SD card.
+          if (asset.firmware) continue;
+          if (asset.processor && !selectedFirmwares.some((f) => f.processor === asset.processor))
+            continue;
           if (asset.path !== recipes[0].path) assert.equal(digest(files[asset.path]), asset.sha256);
         }
-        for (const camera of release.firmwares) {
-          const firmware = sdBootV2Firmware(camera.id);
+        for (const selected of selectedFirmwares) {
+          const firmware = sdBootV2Firmware(selected.id);
           const manifest = await loadOtaRelease(release.assetBase, firmware);
           const root = `FUJIMOD/SYSTEM/${sdBootV2SystemFolder(firmware)}`;
           const initial = JSON.parse(strFromU8(files[`${root}/A.JSN`]));

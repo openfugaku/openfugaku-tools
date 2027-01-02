@@ -2,6 +2,7 @@ import { getRequestEvent, type JSX } from '@solidjs/web';
 import { createSignal, For } from 'solid-js';
 import { isDevToolsPath } from '../dev-tools/routes';
 import { isManualPath, manualRoot } from '../docs/manual-routes';
+import { emulatorPath } from '../bodies/routes';
 import { communityPath, isCommunityPath } from '../community/routes';
 import './site-frame.css';
 
@@ -20,7 +21,7 @@ export function SiteFrame(props: {
     {
       label: 'Emulator',
       get href() {
-        return props.localEmulator ? path + '#software' : '/#software';
+        return props.localEmulator ? path + '#software' : emulatorPath;
       },
     },
   ];

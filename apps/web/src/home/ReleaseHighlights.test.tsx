@@ -9,10 +9,10 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
 });
-function show(version: string) {
+function show(version: string, options: { model?: string; keep?: boolean } = {}) {
   const host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <ReleaseHighlights version={version} />, host);
+  dispose = render(() => <ReleaseHighlights version={version} {...options} />, host);
   return host;
 }
 
@@ -23,6 +23,23 @@ test('every build of the release day shows the highlights', () => {
 
 test('a later release does not show old highlights', () => {
   expect(show('2027.01.02').textContent).toBe('');
+});
+
+test('the home page keeps the last list, and names its release', () => {
+  const heading = (version: string) => show(version, { keep: true }).querySelector('h3');
+  expect(heading('2027.01.02')?.textContent).toBe('Highlights of ' + highlights.release);
+  dispose?.();
+  expect(heading(highlights.release)?.textContent).toBe('Highlights');
+  dispose?.();
+  expect(heading('2026.01.02')).toBeNull();
+});
+
+test('a camera page shows only the highlights that name the camera', () => {
+  const items = highlights.items.filter(({ models }) => models.includes('X-T20'));
+  const host = show(highlights.release, { model: 'X-T20' });
+  expect([...host.querySelectorAll('b')].map((el) => el.textContent)).toEqual(
+    items.map(({ title }) => title),
+  );
 });
 
 test('highlights name cameras that have a page', () => {

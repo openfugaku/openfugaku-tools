@@ -752,6 +752,7 @@ try {
         }
         if (route === '/') {
           assert.equal(await page.locator('#workspace').count(), 1);
+          assert.equal(await page.locator('#workspace').isVisible(), false);
           assert.equal(await page.locator('#simulation-canvas,#view-3d,#view-lcd').count(), 0);
           assert.equal(await page.locator('#lcd-source').isVisible(), false);
           assert.equal(await page.locator('#idle-cameras').count(), 0);

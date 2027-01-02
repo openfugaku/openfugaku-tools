@@ -27,7 +27,12 @@ export function ReleaseEntry(props: { entry: ReleaseGroup; foldIntroductions?: b
   const [opened, setOpened] = createSignal(false);
   return (
     <>
-      <Show when={notes().lead} fallback={<ReleaseHighlights version={props.entry.version} />}>
+      <Show
+        when={notes().lead}
+        fallback={
+          <ReleaseHighlights version={props.entry.version} keep={props.foldIntroductions} />
+        }
+      >
         <ReleaseNotes text={notes().lead} />
       </Show>
       <Show when={!props.foldIntroductions && notes().introductions}>

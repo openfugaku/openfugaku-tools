@@ -55,6 +55,37 @@ export function buildDownloadPath(build: SiteRelease) {
   );
 }
 
+/** One line of a day's changes for one camera: entryNotes names the cameras of a change
+ * that some builds lack at its end. */
+function cameraLine(line: string, models: readonly string[], model: string) {
+  const suffix = line.startsWith('- ') ? / \(([^()]+)\)$/.exec(line) : null;
+  const named = suffix?.[1].split(', ');
+  if (!suffix || !named?.every((name) => models.includes(name))) return [line];
+  return named.includes(model) ? [line.slice(0, suffix.index)] : [];
+}
+
+/** The newest-first history of one camera: only its builds, and only its changes. */
+export function cameraHistory(history: readonly SiteRelease[], model: string) {
+  return groupReleases(history.filter((build) => build.models?.includes(model))).map((group) => {
+    const notes = entryNotes(group);
+    const blocks = notes.changes
+      .split('\n\n')
+      .map((block) =>
+        block
+          .split('\n')
+          .flatMap((line) => cameraLine(line, group.models, model))
+          .join('\n'),
+      )
+      .filter(Boolean);
+    const heading = (block?: string) => !!block?.startsWith('## ');
+    // A heading whose whole list was for other cameras goes with it.
+    const changes = blocks.filter(
+      (block, i) => !heading(block) || (i + 1 < blocks.length && !heading(blocks[i + 1])),
+    );
+    return { ...group, introductions: notes.introductions, changes: changes.join('\n\n') };
+  });
+}
+
 const sections = ["What's new", 'Fixed', 'What to test'];
 
 /** The parts of an entry's notes. The home page and the release page always show what

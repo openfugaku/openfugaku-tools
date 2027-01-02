@@ -201,6 +201,42 @@ function CameraThumbnail(props: { model: string }) {
     </Show>
   );
 }
+/** One row of cameras with a download, newest first. Each drawing links to its camera's page. */
+export function ReleasedCameras(props: {
+  columns: Generation[][];
+  downloadable?: ReadonlySet<string>;
+}) {
+  const models = () =>
+    props.columns
+      .flat()
+      .flatMap((group) => group.models)
+      .filter((model) => props.downloadable?.has(model))
+      .reverse();
+  return (
+    <Show when={models().length}>
+      <nav class="released-cameras" aria-labelledby="released-heading">
+        <h2 class="home-release-title" id="released-heading">
+          Available for
+        </h2>
+        <div class="released-row">
+          <For each={models()}>
+            {(model) => (
+              <a href={bodyPath(model)}>
+                <Show when={illustration(model)}>
+                  {(url) => <img src={url()} width="152" height="110" alt="" />}
+                </Show>
+                <span>{model}</span>
+              </a>
+            )}
+          </For>
+        </div>
+        <a class="released-all" href="#camera-table">
+          All {models().length} cameras ›
+        </a>
+      </nav>
+    </Show>
+  );
+}
 function ProgressRow(props: {
   available?: boolean;
   progress: FirmwareProgress;
@@ -222,7 +258,12 @@ function ProgressRow(props: {
               props.available ? 'available' : props.nextRelease ? 'planned' : 'unplanned'
             }
           >
-            {releaseStatus(!!props.available, props.nextRelease, props.progress)}
+            <Show
+              when={props.available}
+              fallback={releaseStatus(false, props.nextRelease, props.progress)}
+            >
+              <a href={bodyPath(props.progress.model) + '#download'}>Download</a>
+            </Show>
           </span>
         </Show>
       </div>
@@ -287,6 +328,8 @@ export function CameraTable(props: {
   nextRelease?: ReadonlySet<string>;
   downloadable?: ReadonlySet<string>;
   allBodies?: boolean;
+  /** A page title in place of the small "Cameras" heading. */
+  title?: string;
 }) {
   const tips = createTips();
   const legend = () => {
@@ -310,8 +353,8 @@ export function CameraTable(props: {
   return (
     <section class="gens" id="camera-table" aria-labelledby="cameras-heading">
       <div class="cameras-head">
-        <h2 class="section-heading" id="cameras-heading">
-          Cameras
+        <h2 class={props.title ? 'home-release-title' : 'section-heading'} id="cameras-heading">
+          {props.title ?? 'Cameras'}
         </h2>
         <ul class="legend" aria-label="Legend">
           <For each={legend()}>
