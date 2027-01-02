@@ -32,6 +32,13 @@
           10
         ]
       },
+      "execution_clock": {
+        "basis": "Estimated, not measured, as on the X-T3, X-E4 and X-S10, whose Cortex-A7 cores run 6. At the default one instruction per tick a LARGE WAVEFORM pass over the X-T4 2.12 live view takes 94 to 166 ms of guest time and the key scanner misses the release of the next press; at 6 the STANDARD, LARGE and PARADE walkthrough passes.",
+        "instructions_per_tick": [
+          6,
+          1
+        ]
+      },
       "gpio_input": {
         "basis": "GPIO port levels of a running X-T4 2.12 with no key held, read on the camera on 2026-11-26: every active-low key and the shutter S1/S2 inputs (port 0 bits 0 and 1) read released. Port 10 bit 8 (active low, like slot 1 bit 4) is the card-detect input of SD card slot 2 and is declared low (24064 = 0x5e00 instead of the camera reading 24320 = 0x5f00 with slot 2 empty) to match the second declared SD card on host 1 (0xfffc8000).",
         "levels": [
