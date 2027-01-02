@@ -25,6 +25,13 @@
           4095
         ]
       },
+      "execution_clock": {
+        "basis": "Estimated, not measured on this body. An X-T3, also X-Processor 4, runs its Cortex-A7 at about 593 MHz when active, about 11 cycles per 54 MHz device tick. The X-E4 and X-S10 run 6 instructions per tick.",
+        "instructions_per_tick": [
+          6,
+          1
+        ]
+      },
       "gpio_input": {
         "basis": "Declared, not measured on an X-T30 II. Pads 0.0, 0.1, 0.11, 0.13, 0.14, 8.5 and 8.6 are high because 2.04 reads them active low (scan table; 0.13 in the callback 0x12172e8 of the rear dial press): low would be a held button, or a lens on 0.11. Pads 15.2 high and 15.3 low put the focus mode selector at S: its three positions are high/low, high/high and low/high (callbacks 0x1216a08, 0x121697c and 0x12169c4), and both pads low is none of them. The start position S is chosen, not measured. Pad 10.2 is a shutter position sensor (see shutter). Pad 10.4 is the card detect, active low (read at 0x11db1b8; also the CARD row of the scan table), and is low for the declared card. The other pads are low: for 8.4 that is the lowered flash, for the rest the resting level is not known.",
         "levels": [
@@ -63,6 +70,161 @@
           "host_base": 4294721536
         }
       ],
+      "kernel_unit": "kernel",
+      "loader_handoff": {
+        "address": 66412,
+        "basis": "The loader words of the 2.04 application startup record: what the stock loader wrote in an emulator run, not measured on an X-T30 II. A second emulator run of the loader changed the words at +0x000, +0x02c and +0x03c; the boot reason and the flash setup words stayed the same.",
+        "fill": 0,
+        "size": 1488,
+        "words": [
+          {
+            "name": "loader word at +0x000",
+            "offset": 0,
+            "value": 24579
+          },
+          {
+            "name": "loader word at +0x020",
+            "offset": 32,
+            "value": 96
+          },
+          {
+            "name": "loader word at +0x028",
+            "offset": 40,
+            "value": 4
+          },
+          {
+            "name": "loader word at +0x02c",
+            "offset": 44,
+            "value": 5
+          },
+          {
+            "name": "loader word at +0x03c",
+            "offset": 60,
+            "value": 7
+          },
+          {
+            "name": "loader word at +0x040",
+            "offset": 64,
+            "value": 16777216
+          },
+          {
+            "name": "loader word at +0x044",
+            "offset": 68,
+            "value": 13
+          },
+          {
+            "name": "loader word at +0x048",
+            "offset": 72,
+            "value": 285212672
+          },
+          {
+            "name": "loader word at +0x04c",
+            "offset": 76,
+            "value": 15145
+          },
+          {
+            "name": "loader word at +0x050",
+            "offset": 80,
+            "value": 16777728
+          },
+          {
+            "name": "loader word at +0x054",
+            "offset": 84,
+            "value": 15166
+          },
+          {
+            "name": "loader word at +0x058",
+            "offset": 88,
+            "value": 285213184
+          },
+          {
+            "name": "loader word at +0x05c",
+            "offset": 92,
+            "value": 671598
+          },
+          {
+            "name": "loader word at +0x060",
+            "offset": 96,
+            "value": 1398031684
+          },
+          {
+            "name": "loader word at +0x0c0",
+            "offset": 192,
+            "value": 16777984
+          },
+          {
+            "name": "loader word at +0x0c4",
+            "offset": 196,
+            "value": 663413
+          },
+          {
+            "name": "loader word at +0x0c8",
+            "offset": 200,
+            "value": 16778240
+          },
+          {
+            "name": "loader word at +0x0cc",
+            "offset": 204,
+            "value": 775360
+          },
+          {
+            "name": "loader word at +0x0d0",
+            "offset": 208,
+            "value": 285213696
+          },
+          {
+            "name": "loader word at +0x0d4",
+            "offset": 212,
+            "value": 775505
+          },
+          {
+            "name": "loader word at +0x0d8",
+            "offset": 216,
+            "value": 285213440
+          },
+          {
+            "name": "loader word at +0x0dc",
+            "offset": 220,
+            "value": 775520
+          },
+          {
+            "name": "loader word at +0x0e0",
+            "offset": 224,
+            "value": 1398031684
+          },
+          {
+            "name": "boot reason",
+            "offset": 320,
+            "value": 4
+          },
+          {
+            "name": "loader word at +0x1c4",
+            "offset": 452,
+            "value": 98304
+          },
+          {
+            "name": "flash setup word 0",
+            "offset": 1468,
+            "value": 1
+          },
+          {
+            "name": "flash setup word 1",
+            "offset": 1472,
+            "value": 62
+          },
+          {
+            "name": "flash setup word 3",
+            "offset": 1480,
+            "value": 261
+          },
+          {
+            "name": "NOR manufacturer",
+            "offset": 1484,
+            "value": 32
+          }
+        ],
+        "section_table": true
+      },
       "processed_frame_input": {
         "basis": "Stand-in, not measured on an X-T30 II. The MOVDC outputs keep the sensor's declared frame period, as in the X-S10, X-T30 and X-T4 records. The luma is that of the public X-E4 record, where it is declared.",
         "frame_period_ticks": 900900,
