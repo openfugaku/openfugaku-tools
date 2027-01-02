@@ -1,0 +1,116 @@
+{
+  "$schema": "https://fujimod.com/schemas/bulk.generated.schema.json",
+  "schema": 1,
+  "id": "gfx50sii-212-bulk",
+  "firmware_id": "gfx50sii-212",
+  "product": "GFX50S II",
+  "internal_version": "1.48",
+  "code_alias": 0,
+  "source": {
+    "mechanism": "pattern_wide_source",
+    "registered_buffer": 42930544,
+    "source_state": 53159920,
+    "capacity": 65536
+  },
+  "window": {
+    "address": 14680064,
+    "size": 38797312
+  },
+  "code_checks": [
+    {
+      "name": "code_119cd34",
+      "address": 18468148,
+      "size": 100,
+      "sha256": "2d860c3c93fd473d6d3ec1817f6141c245915990857eb3d4dcca39be115e4c40"
+    },
+    {
+      "name": "code_221a5ec",
+      "address": 35759596,
+      "size": 192,
+      "sha256": "9b7c867c571c0239533d4e5964ea5f3d6639d00ec343078e30fe0996244b3d1c"
+    },
+    {
+      "name": "bulk_be32",
+      "address": 35308096,
+      "size": 52,
+      "sha256": "82d680da35e199be8abad7f4180a111dd128fc64e91c6153a3b040da5bff664d"
+    },
+    {
+      "name": "bulk_register_buffer",
+      "address": 35310768,
+      "size": 132,
+      "sha256": "02e5a26aa00ed58ac4496a9bd008aa8a37bb36ae78558d39ed24d4d28b5c3bae"
+    },
+    {
+      "name": "bulk_poll",
+      "address": 35307096,
+      "size": 264,
+      "sha256": "c8654f9863d86fb585c7c953080009cfd7187e223249e5b536901bc1c58682b3"
+    },
+    {
+      "name": "bulk_e1",
+      "address": 35310032,
+      "size": 196,
+      "sha256": "bb44d0692f0a007311e604d1fcd3f0da513513f3b6a2aec0fc559f2d217be9b6"
+    },
+    {
+      "name": "bulk_pattern",
+      "address": 35313748,
+      "size": 228,
+      "sha256": "926b9b3f25a7c4989f88cab3838b83ac84d1cf99416d0848c816f904bc9ec238"
+    },
+    {
+      "name": "bulk_le32",
+      "address": 35308148,
+      "size": 52,
+      "sha256": "fd8d195a69e3ab7f1ea4fb72ba93c30a87131e866fa973f2fd509d0b05c87a1c"
+    },
+    {
+      "name": "bulk_store_le32",
+      "address": 35308048,
+      "size": 48,
+      "sha256": "a79a6f803e486fa12fea9be63b0ab18cc89d0c3efee1321d8b165d3944d13688"
+    },
+    {
+      "name": "pattern_opcode_compare",
+      "address": 35314700,
+      "size": 16,
+      "sha256": "4834466e7fb1001c65a7bce9b659537d136c1f80879bf3ed2ba932e28ff2714c"
+    },
+    {
+      "name": "pattern_opcode_case",
+      "address": 35314716,
+      "size": 20,
+      "sha256": "7440ed750877cdd8f3ba817d27ba24b5a5293e0050edd7b10c731c200a0f1cb5"
+    }
+  ],
+  "probes": [
+    {
+      "address": 18468148,
+      "size": 100
+    },
+    {
+      "address": 35759596,
+      "size": 128
+    }
+  ],
+  "mapped_probe": {
+    "name": "bulk_mapped_probe",
+    "address": 35258368,
+    "size": 65536,
+    "sha256": "14de4ee2ccc10fcf75e720f9299f2fda664801674897ce64f892cfb886595dc4"
+  },
+  "scopes": [
+    {
+      "name": "quick",
+      "basis": "Mapped update ranges in the RAM window through the highest located transfer-state address, rounded to 1 MiB. Static BSS and heap extents beyond it are not established.",
+      "ranges": [
+        {
+          "name": "firmware",
+          "address": 14680064,
+          "size": 38797312
+        }
+      ]
+    }
+  ]
+}

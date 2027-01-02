@@ -778,6 +778,65 @@
       }
     },
     {
+      "firmware_id": "gfx50sii-212",
+      "product": "GFX50S II",
+      "version": "2.12",
+      "internal_version": "1.48",
+      "tables": {
+        "bulk": {
+          "status": "available",
+          "errors": []
+        },
+        "card-files": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "card_files.locate",
+              "reason": "ValueError: pool: 0 checked card bindings"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "facts": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "service_exit.jig_deinit_link",
+              "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
+            },
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
+            }
+          ]
+        },
+        "flash": {
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
+        "settings": {
+          "status": "available",
+          "errors": []
+        },
+        "state": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "boot_rom_error",
+              "reason": "xp4: no established safely readable boot ROM extent"
+            }
+          ]
+        }
+      }
+    },
+    {
       "firmware_id": "ricoh-gr3-210",
       "product": "RICOH GR III",
       "version": "2.10",

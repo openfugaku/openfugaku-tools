@@ -65,6 +65,14 @@
       }
     },
     {
+      "firmware_id": "gfx50sii-212",
+      "product": "GFX50S II",
+      "version": "2.12",
+      "internal_version": "1.48",
+      "update_sha256": "550b683473d6d6d54b18bd7c8c94aaa022bc6dda99c451ad790e1c211a104c29",
+      "download_url": "https://www.fujifilm-x.com/en-gb/support/download/firmware/cameras/gfx50s-ii/"
+    },
+    {
       "firmware_id": "x10-201",
       "product": "X10",
       "version": "2.01",
