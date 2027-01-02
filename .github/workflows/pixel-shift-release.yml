@@ -15,8 +15,19 @@ concurrency:
   group: pixel-shift-release
   cancel-in-progress: false
 jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version such as 1.0.0: $VERSION"; exit 1; }
+
   build:
     name: Pixel shift program
+    needs: version
     uses: ./.github/workflows/pixel-shift-build.yml
     with:
       ref: ${{ github.sha }}
