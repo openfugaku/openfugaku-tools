@@ -1137,6 +1137,19 @@ mod tests {
     }
 
     #[test]
+    fn x100vi_bundles_a_flash_strap_rom_start() {
+        let config = RunConfiguration::bundled("x100vi-131").unwrap();
+        let overlay = RunOverlay::bundled("x100vi-131-rom-flash-start").unwrap();
+        overlay.validate(&overlay.id, &config.id).unwrap();
+        assert_eq!(
+            overlay.change,
+            RunOverlayChange::Start {
+                start: RunStart::RomFlash
+            }
+        );
+    }
+
+    #[test]
     fn statistics_offsets_are_destination_offsets() {
         let mut config = RunConfiguration::bundled("x70-110-rec").unwrap();
         let Some(RunScene::Exr2(scene)) = config.scene.as_mut() else {
