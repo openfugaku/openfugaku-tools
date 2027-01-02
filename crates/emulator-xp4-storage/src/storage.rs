@@ -1364,6 +1364,10 @@ struct Channel {
     submitted: bool,
     completed: u64,
     submitted_at: u64,
+    /// Whether a transfer has been started since the head registers were
+    /// last configured or cleared.
+    #[serde(default)]
+    head_active: bool,
 }
 impl Channel {
     fn source(&self) -> u64 {
@@ -2168,11 +2172,28 @@ impl DmaController {
                     c.regs[0x30 / 4] = 0x10000;
                     c.submitted = true;
                     c.submitted_at = cx.now();
+                    c.head_active = true;
                 } else if value & 0x10000000 == 0 {
                     if c.destination() == crate::dotlcd::FIFO
                         && let Some(panel) = &self.panel
                     {
                         panel.lock().unwrap().cancel(c.submitted)?;
+                    }
+                    // Stopping a channel that has run clears its head
+                    // descriptor. X-T3 5.11 boot clears BSS with 4.3 MB fills
+                    // on channels 1/5/6/9 and stops them when the fills
+                    // complete; RAW conversion later starts channel 1 with a
+                    // linked list (`+0x24` bit 0) and never rewrites
+                    // `+0x10..+0x20`. Its cleared head moves one byte from
+                    // address 0 to itself and then loads the list; without the
+                    // clear the stale fill would zero BSS (including the
+                    // descriptor list and the job context).
+                    if c.head_active {
+                        for offset in [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24] {
+                            c.regs[offset / 4] = 0;
+                        }
+                        c.address_high = [0; 2];
+                        c.head_active = false;
                     }
                     c.submitted = false;
                     c.due = None;
@@ -2987,6 +3008,60 @@ mod tests {
         write(&mut spi, &mut host, 0, DMA + 0x5024, 0x201, 0);
         let error = start_spi_channel(&mut spi, &mut host, 5).unwrap();
         assert!(error.contains("cannot link a next descriptor"), "{error}");
+    }
+
+    #[test]
+    fn stopping_an_enabled_channel_clears_its_head_and_later_loads_the_list() {
+        let mut dma = audio_dma(None).unwrap().with_linked(vec![1]).unwrap();
+        let mut h = TestHost {
+            now: 100,
+            ram: (0..0x400).map(|i| i as u8).collect(),
+            irqs: vec![],
+            events: vec![],
+            records: vec![],
+        };
+        let ch = DMA + 0x1000;
+        // A configured block like the boot BSS fill on channel 1.
+        for (o, v) in [
+            (0x10, 0xf),
+            (0x14, 0x100),
+            (0x18, 0x200),
+            (0x1c, 0x30700),
+            (0x20, 0x30700),
+            (0x24, 0),
+        ] {
+            write(&mut dma, &mut h, 0, ch + o, v, 0);
+        }
+        // Writing control with bit 28 clear while already idle keeps the head.
+        write(&mut dma, &mut h, 0, ch + 0x28, 0x01100001, 0);
+        assert_eq!(dma.channels[1].regs[0x10 / 4], 0xf);
+        write(&mut dma, &mut h, 0, ch + 0x28, 0x11100001, 0);
+        advance(&mut dma, &mut h);
+        h.now = dma.next_deadline(h.now).unwrap();
+        event(&mut dma, &mut h, 0, 1);
+        assert_eq!(dma.channels[1].completed, 1);
+        // Stopping the enabled channel clears its head registers.
+        write(&mut dma, &mut h, 0, ch + 0x28, 0x01100001, 0);
+        for offset in [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24] {
+            assert_eq!(dma.channels[1].regs[offset / 4], 0, "{offset:#x}");
+        }
+        // A linked start from the cleared head moves a byte from 0 to itself,
+        // then copies the descriptor's list.
+        descriptor(&mut h, 0x300, [15, 0x100, 0x210, 0x30700, 0x30700, 0]);
+        let expected = h.ram[0x100..0x110].to_vec();
+        write(&mut dma, &mut h, 0, ch + 0x24, 0x301, 0);
+        write(&mut dma, &mut h, 0, ch + 0x28, 0x11100001, 0);
+        for _ in 0..2 {
+            advance(&mut dma, &mut h);
+            h.now = dma.next_deadline(h.now).unwrap();
+            event(&mut dma, &mut h, 0, 1);
+        }
+        assert_eq!(h.ram[0x210..0x220], expected[..]);
+        assert_eq!(
+            &h.ram[0x200..0x210],
+            &(0x200u32..0x210).map(|i| i as u8).collect::<Vec<_>>()[..],
+            "the cleared head writes no destination byte"
+        );
     }
 
     #[test]
