@@ -3275,6 +3275,22 @@ mod tests {
         output: u64,
         out_pitch: u32,
     ) {
+        let refusal = try_rifp(rifp, host, mode, input, pitch, size, output, out_pitch);
+        assert_eq!(refusal, None);
+    }
+
+    /// As [`run_rifp`], returning what the run refused, if anything.
+    #[allow(clippy::too_many_arguments)]
+    fn try_rifp(
+        rifp: &mut super::super::preview::Preview,
+        host: &mut RecordingHost,
+        mode: u32,
+        input: u64,
+        pitch: u32,
+        size: (u32, u32),
+        output: u64,
+        out_pitch: u32,
+    ) -> Option<String> {
         for (o, v) in [
             (0x08, mode),
             (0x0c, input as u32),
@@ -3296,7 +3312,96 @@ mod tests {
         host.now = rifp.next_deadline(0).expect("a scheduled run end");
         let mut cx = Cx::new(&mut *host, 0, 0, 0);
         rifp.advance(&mut cx);
-        assert!(cx.refusal().is_none());
+        cx.take_refusal()
+    }
+
+    /// X-H2S 7.30 burst: RIFP develops the packed RAW two sensor units wrote together. After
+    /// only one unit's half of the next frame it refuses, and reads neither the picture that
+    /// half overwrote nor one in another buffer.
+    #[test]
+    fn a_rifp_run_develops_a_packed_unit_pair_and_refuses_half_of_one() {
+        use fujimod_emulator_sensor_input::sensor::{ImageRoutes, Sensor, StillChannel};
+        fn bars(_: &Cx<'_>) -> std::sync::Arc<fujimod_emulator_imaging::frame::Scene> {
+            std::sync::Arc::new(fujimod_emulator_imaging::frame::Scene::Bars)
+        }
+        const OTHER: u64 = 0x1000;
+        const OUT: u64 = 0x2000;
+        let sensor = Sensor::new(
+            Some(ImageRoutes {
+                dma: Some([162, 163]),
+                timing: [166, 164],
+                line_stride: true,
+                frame_start_pulse: None,
+            }),
+            Default::default(),
+        )
+        .with_still_channel(StillChannel {
+            channel: 1,
+            sixteen_bit_codes: 1 << 5,
+            scene: bars,
+            optical_black: (0, 0),
+            cfa: Default::default(),
+        })
+        .with_interleaved_raw12(bars);
+        let mut host = RecordingHost {
+            ram_base: RAM,
+            ram: vec![0xee; 0x4000],
+            ..Default::default()
+        };
+        // Program both units for a picture of 24 x 16 samples at `address` and deliver `units`.
+        let frame = |host: &mut RecordingHost, address: u64, units: &[usize]| {
+            let mut cx = Cx::new(&mut *host, 0, 0, 0);
+            for (base, address) in [(0x40, address + 40), (0xc0, address)] {
+                for (offset, value) in [
+                    (0x04, 24),
+                    (0x08, 8),
+                    (0x0c, (address >> 32) as u32),
+                    (0x10, address as u32),
+                    (0x18, 80),
+                    (0x1c, 5 << 16),
+                    (0x20, 0xd),
+                    (0x00, 1),
+                ] {
+                    sensor.image_write(&mut cx, base + offset, value);
+                }
+            }
+            for &unit in units {
+                sensor.frame_start(unit);
+                sensor.frame(&mut cx, unit).unwrap();
+            }
+        };
+        let mut rifp = rifp_device(
+            &mut Cx::new(&mut host, 0, 0, 0),
+            sensor.clone(),
+            &YcOutput::default(),
+            true,
+        );
+        let mut develop = |host: &mut RecordingHost, address| {
+            let (input, output) = (address + 2 * 40, RAM + OUT);
+            try_rifp(
+                &mut rifp,
+                host,
+                0x1122_2004,
+                input,
+                40,
+                (24, 12),
+                output,
+                64,
+            )
+        };
+        frame(&mut host, RAM + OTHER, &[0, 1]);
+        frame(&mut host, RAM, &[0, 1]);
+        assert_eq!(develop(&mut host, RAM), None);
+        let developed = host.ram[OUT as usize..][..48].to_vec();
+        assert_ne!(developed, [0xee; 48]);
+        // The picture in the other buffer stays readable.
+        assert_eq!(develop(&mut host, RAM + OTHER), None);
+        assert_eq!(host.ram[OUT as usize..][..48], developed);
+        frame(&mut host, RAM, &[0]);
+        host.ram[OUT as usize..].fill(0xee);
+        let refusal = develop(&mut host, RAM).expect("half a picture refuses");
+        assert!(refusal.contains("is not modelled"), "{refusal}");
+        assert!(host.ram[OUT as usize..].iter().all(|&byte| byte == 0xee));
     }
 
     /// X-T50 1.32 in-camera RAW CONVERSION on the devices. The card RAW (a RAW the still

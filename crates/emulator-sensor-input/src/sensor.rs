@@ -129,7 +129,8 @@ impl SensorState {
         if let Some(previous) = self.still_raw.take() {
             self.earlier_still_raws.push(previous);
         }
-        self.earlier_still_raws.retain(|r| !r.overlaps(&picture));
+        self.earlier_still_raws
+            .retain(|r| r.lines != 0 && !r.overlaps(&picture));
         let excess = self
             .earlier_still_raws
             .len()
@@ -219,6 +220,12 @@ pub struct ImageRoutes {
 /// a pitch (0x3180) further. That exact shape ([`Sensor::still_unit_picture`]) is one picture
 /// of twice the lines at half the pitch: each unit writes its own lines of one scene, and the
 /// still channel records the whole picture.
+///
+/// Its burst reads out through both units as packed 12-bit lines instead: 6300x2154 samples
+/// at pitch 0x4a40, unit 2 at 0x17d80b9da and unit 3 half a pitch (0x2520) below, format code 5
+/// as for 16 bits. RIFP develops from 0x17d93b970 at pitch 0x2520: line 132, sample 36 of the
+/// lower address. A movie programs the same shape, so that pair is one picture for
+/// [`Sensor::still_raw_at`] and [`Sensor::movie_raw_at`] alike, without optical black margins.
 /// The picture a sensor sees on its board, given a device context: normally
 /// [`fujimod_emulator_imaging::frame::still_scene`], the board's picture or colour bars.
 pub type ScenePicker = fn(&Cx<'_>) -> Arc<Scene>;
@@ -808,6 +815,24 @@ impl Sensor {
     }
     /// Two compatible RAW12 lanes with destinations one half-stride apart
     /// describe alternate rows of the same frame.
+    /// Whether a unit's registers describe one field of a packed movie picture. The still
+    /// channel then writes it like the other unit: X-H2S 7.30 records its default movie
+    /// with both units, and the picture exists only once both fields are written.
+    fn programs_movie_field(&self, channel: usize) -> bool {
+        let state = self.0.lock().unwrap();
+        let reg = |o| state.image.get(&o).copied().unwrap_or(0);
+        let base = [0x40, 0xc0][channel];
+        let address = u64::from(reg(base + 0x10)) | (u64::from(reg(base + 0x0c) & 7) << 32);
+        let (width, lines) = (reg(base + 4) & 0x7fff, reg(base + 8) & 0x7fff);
+        let stride = u64::from(reg(base + 0x18));
+        self.1.is_some_and(|routes| routes.line_stride)
+            && address != 0
+            && width != 0
+            && lines != 0
+            && self
+                .movie_picture(&state, channel, address, width, lines, stride)
+                .is_some()
+    }
     fn movie_picture(
         &self,
         s: &SensorState,
@@ -901,7 +926,9 @@ impl Sensor {
     pub fn frame(&self, cx: &mut Cx<'_>, channel: usize) -> Result<(), String> {
         let Some(routes) = self.1 else { return Ok(()) };
         let Some(dma) = routes.dma else { return Ok(()) };
-        if let Some(still) = self.3.filter(|still| still.channel == channel) {
+        if let Some(still) = self.3.filter(|still| still.channel == channel)
+            && !self.programs_movie_field(channel)
+        {
             return self.still_frame(cx, still, dma[channel]);
         }
         let mut s = self.0.lock().unwrap();
@@ -911,6 +938,14 @@ impl Sensor {
         if !armed {
             return Ok(());
         }
+        // The still channel answers its enable word here as in its own frames (see
+        // [`StillChannel`]): bit 0 or bit 1, and no frame at all while neither is enabled.
+        let still_unit = self.3.is_some_and(|still| still.channel == channel);
+        let done = match s.image.get(&(base + 0x20)).copied().unwrap_or(0) & 3 {
+            0 if still_unit => return Ok(()),
+            2 | 3 if still_unit => 2,
+            _ => 1,
+        };
         let address = u64::from(reg(base + 0x10)) | (u64::from(reg(base + 0xc) & 7) << 32);
         let width = reg(base + 4) & 0x7fff;
         let height = reg(base + 8) & 0x7fff;
@@ -965,12 +1000,22 @@ impl Sensor {
                 compact: true,
             }
             .write(cx, &scene)?;
+            // One field already spoils what the buffer held: an older picture there is gone,
+            // and the new one exists once both units have written the same frame. The registers
+            // are the same for a still and a movie, so readers of both kinds find it.
+            s.movie_raws.retain(|r| !r.overlaps(&picture));
+            s.overwrite_still_raw(picture.address, picture.pitch, picture.lines);
+            if still_unit {
+                s.still_programmed = false;
+            }
             if s.movie_field.take() == Some((1 - channel, cx.now(), picture)) {
-                s.movie_raws.retain(|r| !r.overlaps(&picture));
                 if s.movie_raws.len() == EARLIER_STILL_RAWS + 1 {
                     s.movie_raws.remove(0);
                 }
                 s.movie_raws.push(picture);
+                if self.3.is_some() {
+                    s.record_still_raw(picture);
+                }
             } else {
                 s.movie_field = Some((channel, cx.now(), picture));
             }
@@ -1033,7 +1078,7 @@ impl Sensor {
         s.frames[channel] += 1;
         s.last_dma[channel] = (address, width, height);
         let pending = base + 0x24;
-        let value = s.image.get(&pending).copied().unwrap_or(0) | 1;
+        let value = s.image.get(&pending).copied().unwrap_or(0) | done;
         s.image.insert(pending, value);
         let enabled = s.image.get(&(base + 0x20)).copied().unwrap_or(0);
         cx.set_irq(dma[channel], value & enabled & 15 != 0);
@@ -2546,6 +2591,63 @@ mod tests {
         assert!(host.irqs.rev_find(163));
         assert!(host.irqs.rev_find(162));
     }
+    /// X-H2S 7.30 default movie: the second field comes from the unit that is otherwise the
+    /// still channel.
+    #[test]
+    fn a_movie_field_from_the_still_channel_completes_the_picture() {
+        let sensor = Sensor::new(
+            Some(ImageRoutes {
+                dma: Some([162, 163]),
+                timing: [166, 164],
+                line_stride: true,
+                frame_start_pulse: None,
+            }),
+            gates((0x59, 4)),
+        )
+        .with_still_channel(StillChannel {
+            channel: 1,
+            sixteen_bit_codes: 1 << 5,
+            scene: bars,
+            optical_black: (0, 0),
+            cfa: Cfa::XTrans,
+        })
+        .with_interleaved_raw12(bars);
+        let address = 0x1_0000_0010;
+        let mut host = RecordingHost {
+            ram_base: address - 16,
+            ram: vec![0xee; 0x400],
+            ..Default::default()
+        };
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        for (base, low) in [(0xc0, 16), (0x40, 44)] {
+            for (offset, value) in [
+                (0x04, 16),
+                (0x08, 4),
+                (0x0c, 1),
+                (0x10, low),
+                (0x18, 56),
+                (0x1c, 5 << 16),
+                (0x20, 1),
+                (0x00, 1),
+            ] {
+                sensor.image_write(&mut cx, base + offset, value);
+            }
+        }
+        sensor.frame_start(0);
+        sensor.frame_start(1);
+        sensor.frame(&mut cx, 0).unwrap();
+        sensor.frame(&mut cx, 1).unwrap();
+        let picture = sensor
+            .movie_raw_at(address, 28)
+            .expect("both fields written");
+        assert_eq!(
+            (picture.width, picture.lines, picture.packed12),
+            (16, 8, true)
+        );
+        // Each field is packed 12-bit at half the stride; the gap between them is untouched.
+        assert_eq!(&host.ram[40..44], &[0xee; 4]);
+        assert_eq!(sensor.still_raw(), Some(picture));
+    }
     #[test]
     fn the_still_channel_writes_optical_black_and_latches_the_exposure() {
         let sensor = Sensor::new(
@@ -3163,6 +3265,112 @@ mod tests {
         let movie = sensor.movie_picture(&s, 0, BASE + 40, 24, 8, 80).unwrap();
         assert!(movie.packed12);
         assert_eq!((movie.address, movie.pitch, movie.lines), (BASE, 40, 16));
+    }
+    /// A packed pair as [`two_units`] programs it: 24 samples x 8 lines a unit, 40 bytes a line.
+    const PACKED: [(u32, u32); 2] = [(40, 80), (0, 80)];
+    const PACKED_PICTURE: StillRaw = StillRaw {
+        address: 0x1_0000_0000,
+        pitch: 40,
+        width: 24,
+        lines: 16,
+        packed12: true,
+        phase: (0, 0),
+        cfa: Cfa::XTrans,
+        exposure: 1.,
+    };
+    /// Run one frame that only `channels` deliver, in that order, at `now`.
+    fn units_frame(sensor: &Sensor, host: &mut RecordingHost, now: u64, channels: &[usize]) {
+        host.now = now;
+        for &channel in channels {
+            sensor.frame_start(channel);
+        }
+        for &channel in channels {
+            sensor.frame(&mut Cx::new(host, 0, 0, 0), channel).unwrap();
+        }
+    }
+    /// X-H2S 7.30 burst: two packed 12-bit units half a pitch apart are one picture that still
+    /// and movie readers find, whichever unit has the lower address or delivers first.
+    #[test]
+    fn a_packed_unit_pair_is_one_picture_for_still_and_movie_readers() {
+        for units in [PACKED, [PACKED[1], PACKED[0]]] {
+            for order in [[0, 1], [1, 0]] {
+                let (sensor, mut host) = two_units(units, (0, 0));
+                units_frame(&sensor, &mut host, 1, &order);
+                let mut whole = RecordingHost {
+                    ram: vec![0x55; 0x800],
+                    ram_base: PACKED_PICTURE.address,
+                    ..Default::default()
+                };
+                xtrans::MosaicFrame {
+                    address: PACKED_PICTURE.address,
+                    pitch: PACKED_PICTURE.pitch,
+                    width: PACKED_PICTURE.width,
+                    lines: PACKED_PICTURE.lines,
+                    packed12: true,
+                    optical_black: (0, 0),
+                    response: xtrans::Response::xt5(1.),
+                    cfa: Cfa::XTrans,
+                    interleave: (1, 0),
+                    compact: false,
+                }
+                .write(
+                    &mut Cx::new(&mut whole, 0, 0, 0),
+                    &fujimod_emulator_imaging::frame::Scene::Bars,
+                )
+                .unwrap();
+                assert!(host.ram == whole.ram, "units {units:x?} order {order:?}");
+                // Line 3, sample 8.
+                let inside = PACKED_PICTURE.address + 3 * 40 + 12;
+                assert_eq!(sensor.still_raw_at(inside, 40), Some(PACKED_PICTURE));
+                assert_eq!(sensor.movie_raw_at(inside, 40), Some(PACKED_PICTURE));
+                assert!(!sensor.0.lock().unwrap().still_programmed);
+            }
+        }
+    }
+    /// One unit's field leaves no picture, not even the older one whose lines it overwrote, and
+    /// fields of two frames don't make one.
+    #[test]
+    fn half_a_packed_pair_is_no_picture_and_ends_the_older_one() {
+        for first in [0, 1] {
+            let (sensor, mut host) = two_units(PACKED, (0, 0));
+            let found = |sensor: &Sensor| {
+                (
+                    sensor
+                        .still_raw_at(PACKED_PICTURE.address, 40)
+                        .filter(|r| r.contains(PACKED_PICTURE.address, 40)),
+                    sensor.movie_raw_at(PACKED_PICTURE.address, 40),
+                )
+            };
+            units_frame(&sensor, &mut host, 1, &[0, 1]);
+            let both = (Some(PACKED_PICTURE), Some(PACKED_PICTURE));
+            assert_eq!(found(&sensor), both);
+            units_frame(&sensor, &mut host, 2, &[first]);
+            assert_eq!(found(&sensor), (None, None), "half a frame, unit {first}");
+            units_frame(&sensor, &mut host, 3, &[1 - first]);
+            assert_eq!(found(&sensor), (None, None), "halves of two frames");
+            units_frame(&sensor, &mut host, 4, &[first, 1 - first]);
+            assert_eq!(found(&sensor), both);
+            assert!(sensor.0.lock().unwrap().earlier_still_raws.is_empty());
+        }
+    }
+    /// The still channel's unit of a packed pair completes as in its own frames: on the enabled
+    /// one of bits 0 and 1, bit 1 if both are, and not at all without either.
+    #[test]
+    fn a_packed_pair_keeps_the_still_channel_completion() {
+        for (enable, status) in [(1, 1), (2, 2), (3, 2), (0, 0)] {
+            let (sensor, mut host) = two_units(PACKED, (0, 0));
+            sensor.image_write(&mut Cx::new(&mut host, 0, 0, 0), 0xe0, enable);
+            units_frame(&sensor, &mut host, 1, &[0, 1]);
+            assert_eq!(
+                (sensor.image_reg(0x64), sensor.image_reg(0xe4)),
+                (1, status),
+                "enable {enable}"
+            );
+            assert_eq!(host.irqs.rev_find(163), enable != 0, "enable {enable}");
+            let picture = (enable != 0).then_some(PACKED_PICTURE);
+            assert_eq!(sensor.still_raw(), picture, "enable {enable}");
+            assert_eq!(sensor.movie_raw_at(PACKED_PICTURE.address, 40), picture);
+        }
     }
     trait RevFind {
         fn rev_find(&self, irq: u32) -> bool;
