@@ -115,7 +115,9 @@ impl Board {
             mod_loader::prepare(target, &[build.to_owned()], |_, _| Ok(())).map_err(error)?;
         let board = &opened.session.board;
         let machine = mod_loader::BoardMachine(board);
-        loaded.advance(&machine, board.now(), &[]).map_err(error)?;
+        loaded
+            .advance(&machine, board.now(), &[], &[])
+            .map_err(error)?;
         let report = loaded.report(&machine);
         if report["attached"] != true {
             return Err(error(

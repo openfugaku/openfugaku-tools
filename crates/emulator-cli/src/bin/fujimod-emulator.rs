@@ -1130,6 +1130,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
                 loaded.advance(
                     &boot::mod_loader::BoardMachine(&session.board),
                     session.board.now(),
+                    &[],
                     &stubbed,
                 )?;
             }
@@ -1525,7 +1526,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             positions.advance(session, &resolved.reference, board.ticks_per_second, now)?
         };
         if let Some(loaded) = &mut loaded_mod {
-            loaded.advance(&board.board, now, &stubbed)?;
+            loaded.advance(&board.board, now, &[], &stubbed)?;
         }
         if next_status.is_some_and(|at| at <= now) {
             let boot::application::Board::Shared(session) = &board.board;

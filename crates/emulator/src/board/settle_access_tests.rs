@@ -1,9 +1,10 @@
 //! A device access of an M-profile processor that changes no interrupt input
 //! leaves the interrupt bookkeeping settled. The observer entries after it
-//! skip the pin push and the deadline refresh; debug builds recompute every
-//! skipped call and refuse a difference. The device sees the same accesses
-//! at the same instants in block execution, with the instruction observer,
-//! and in one run window or several.
+//! skip the pin push and the deadline refresh; debug builds sample the
+//! recompute (see `Settled`), and the tests here pin the period directly so
+//! every skipped call is still recomputed and a difference refused. The device
+//! sees the same accesses at the same instants in block execution, with the
+//! instruction observer, and in one run window or several.
 //!
 //! When the device declares the polled register stable between events, block
 //! execution fast-forwards the poll loop. The processor then reaches every
@@ -282,12 +283,45 @@ fn run_m4(
     publish: bool,
     access_histogram: bool,
 ) -> Outcome {
+    // These tests exist to recompute every skipped entry, so they pin the
+    // period to 1; the debug default samples (see `Settled`).
+    run_m4_with_verify(
+        board,
+        backend,
+        quantum,
+        blocks,
+        windows,
+        fast_forward,
+        policy,
+        publish,
+        access_histogram,
+        1,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_m4_with_verify(
+    board: &dyn Fn(RunCpuBackend, Arc<Mutex<Probe>>) -> Board,
+    backend: RunCpuBackend,
+    quantum: usize,
+    blocks: bool,
+    windows: &[u64],
+    fast_forward: bool,
+    policy: ExecutionPolicy,
+    publish: bool,
+    access_histogram: bool,
+    verify: u32,
+) -> Outcome {
     let arm32 = |r| Register::Arm32(fujimod_emulator_cpu::arm::Register::R(r));
     let probe = Arc::new(Mutex::new(Probe {
         publish,
         ..Probe::default()
     }));
     let mut board = board(backend, probe.clone());
+    // Pin the verification period on the struct: an environment variable would
+    // be process-wide, which AGENTS.md keeps out of library behaviour, so the
+    // test sets the field itself.
+    board.state.borrow_mut().settled.verify = verify;
     if access_histogram {
         let statistics = super::access_histogram::new_for_test();
         board.access_histogram = Some(statistics.clone());
@@ -735,6 +769,10 @@ fn a64_board(probe: Arc<Mutex<Probe>>, stable: bool) -> Board {
 fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) -> Outcome {
     let probe = Arc::new(Mutex::new(Probe::default()));
     let mut board = a64_board(probe.clone(), stable);
+    // Pin the verification period on the struct: an environment variable would
+    // be process-wide, which AGENTS.md keeps out of library behaviour, so the
+    // test sets the field itself.
+    board.state.borrow_mut().settled.verify = 1;
     board.set_poll_loops(fast_forward).unwrap();
     for &window in windows {
         board.run_until(window, quantum).unwrap();
@@ -1032,4 +1070,105 @@ fn a_restored_keyframe_hands_its_policy_to_the_processors() {
     };
     let straight = run(false);
     assert_eq!(run(true), straight);
+}
+
+/// The sampled cadence fires once per period and never otherwise: `verifies`
+/// counts the skipped entries and checks the period. Zero never verifies; the
+/// debug default samples (see `Settled`), and a period that is not prime could
+/// alias periodic board activity, so the test also pins a prime.
+#[test]
+fn settled_cadence_fires_once_per_period() {
+    let mut settled = super::Settled::new();
+    settled.verify = 0;
+    for _ in 0..16 {
+        assert!(!settled.verifies(), "zero never verifies");
+    }
+    settled.verify = 4;
+    let fires: Vec<bool> = (1..=12).map(|_| settled.verifies()).collect();
+    assert_eq!(
+        fires,
+        vec![
+            false, false, false, true, false, false, false, true, false, false, false, true,
+        ]
+    );
+    settled.verify = 1021;
+    settled.skipped = 0;
+    let mut fired = 0;
+    for entry in 1..=3 * 1021 {
+        if settled.verifies() {
+            fired += 1;
+            assert_eq!(
+                fired,
+                entry / 1021,
+                "the period fires once per 1021 skips and waits again"
+            );
+        }
+    }
+    assert_eq!(fired, 3, "three periods, three fires");
+}
+
+/// The recompute cadence changes the cost of a skipped observer entry, never
+/// its outcome: the same program with the period pinned to 1 (verify every
+/// skip), to 1021 (the debug default) and to 0 (never verify) must agree on
+/// every observable the tests compare, and the never-verify run must still
+/// complete. Period 1021 exercises the sampled path.
+#[test]
+fn verification_cadence_changes_no_outcome() {
+    let board = move |backend, probe| m4_board(backend, probe, true, &PROGRAM);
+    // 40 000 ticks at quantum 1 skip well past the 1021 debug default period.
+    let every = run_m4_with_verify(
+        &board,
+        Default::default(),
+        1,
+        true,
+        &[40_000],
+        true,
+        ExecutionPolicy::Exact,
+        false,
+        false,
+        1,
+    );
+    let sampled = run_m4_with_verify(
+        &board,
+        Default::default(),
+        1,
+        true,
+        &[40_000],
+        true,
+        ExecutionPolicy::Exact,
+        false,
+        false,
+        1021,
+    );
+    let never = run_m4_with_verify(
+        &board,
+        Default::default(),
+        1,
+        true,
+        &[40_000],
+        true,
+        ExecutionPolicy::Exact,
+        false,
+        false,
+        0,
+    );
+    // The run must skip enough to exercise a sampled period, not only verify.
+    assert!(every.skips > 1021, "skips {}", every.skips);
+    for (label, got) in [("sampled", &sampled), ("never", &never)] {
+        assert_eq!(got.registers, every.registers, "{label}");
+        assert!(got.state == every.state, "{label}: board state differs");
+        assert_eq!(got.accesses, every.accesses, "{label}");
+        assert_eq!(got.served, every.served, "{label}");
+        assert_eq!(got.left_out, every.left_out, "{label}");
+        assert_eq!((got.skips, got.full), (every.skips, every.full), "{label}");
+        assert_eq!(got.checkpoint, every.checkpoint, "{label}");
+        assert_eq!(
+            got.register_access_calls, every.register_access_calls,
+            "{label}"
+        );
+        assert_eq!(
+            got.published_fast_read_hits, every.published_fast_read_hits,
+            "{label}"
+        );
+    }
 }

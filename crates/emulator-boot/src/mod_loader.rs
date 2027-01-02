@@ -396,25 +396,23 @@ impl Loaded {
         })
     }
 
-    /// Before the run: the reservations must be free, then the payload goes in and the words wait.
-    pub fn place(
-        &mut self,
-        machine: &dyn Machine,
+    /// The address-comparison-only placement checks: the reservations must miss the startup
+    /// memory and the hook sites must miss the discovery stubs. Both inputs are fixed when the
+    /// run opens, so the check is pure: `RunHost::open` runs it to fail fast, and `place` runs
+    /// it again when the payload is written at the ready word — the other callers never go
+    /// through `open`. The occupancy check is not part of it: `is_zero` reads guest memory,
+    /// which changes between open and the ready word.
+    pub(crate) fn check_placement_addresses(
+        &self,
         excluded: &[(u64, u64)],
         protected: &[u64],
     ) -> Result<(), String> {
-        if self.placed {
-            return Err("mod is already placed".into());
-        }
         for &(base, size) in &self.reservations {
             let region = (base, size as u64);
             if excluded.iter().any(|other| overlaps(region, *other)) {
                 return Err(format!(
                     "mod reservation {base:#x}+{size:#x} intersects startup memory"
                 ));
-            }
-            if !is_zero(machine, base, size)? {
-                return Err(format!("mod reservation {base:#x}+{size:#x} is occupied"));
             }
         }
         for word in &self.words {
@@ -423,6 +421,29 @@ impl Loaded {
                     "mod site {:#x} is a discovery callee stub",
                     word.address
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Called by `advance` when the guest sets the ready word: the reservations must be free —
+    /// the address checks again, then the occupancy check, which reads guest memory — then the
+    /// payload goes in and the words wait. Private so that only `advance` can place: a caller
+    /// that placed earlier would have its payload clobbered by the boot before the words
+    /// attach, and the immutable check would then refuse the attach.
+    fn place(
+        &mut self,
+        machine: &dyn Machine,
+        excluded: &[(u64, u64)],
+        protected: &[u64],
+    ) -> Result<(), String> {
+        if self.placed {
+            return Err("mod is already placed".into());
+        }
+        self.check_placement_addresses(excluded, protected)?;
+        for &(base, size) in &self.reservations {
+            if !is_zero(machine, base, size)? {
+                return Err(format!("mod reservation {base:#x}+{size:#x} is occupied"));
             }
         }
         for (address, bytes) in &self.payloads {
@@ -440,11 +461,14 @@ impl Loaded {
         Ok(())
     }
 
-    /// Delay placement until an explicitly declared guest readiness word is set.
+    /// Delay placement until an explicitly declared guest readiness word is set. `excluded` is
+    /// the startup memory the reservations must avoid and `protected` the discovery stubs the
+    /// hook sites must miss; both are checked when the payload is written at the ready word.
     pub fn advance(
         &mut self,
         machine: &dyn Machine,
         now: u64,
+        excluded: &[(u64, u64)],
         protected: &[u64],
     ) -> Result<(), String> {
         if !self.placed {
@@ -460,7 +484,7 @@ impl Loaded {
                     ));
                 }
             }
-            self.place(machine, &[], protected)?;
+            self.place(machine, excluded, protected)?;
         }
         self.attach_if_ready(machine, now)
     }
@@ -470,8 +494,9 @@ impl Loaded {
     /// value (words already written are restored). The payload placed earlier stays in guest RAM
     /// on refusal: the caller ends the run on the error. After the attach, a site the guest has
     /// restored to its stock word is written back to the hook at the same boundary (see
-    /// `reapply`).
-    pub fn attach_if_ready(&mut self, machine: &dyn Machine, now: u64) -> Result<(), String> {
+    /// `reapply`). Private: `advance` is the only entry, so placement and attachment always
+    /// happen together at the ready word.
+    fn attach_if_ready(&mut self, machine: &dyn Machine, now: u64) -> Result<(), String> {
         if !self.placed {
             return Err("mod is not placed".into());
         }
@@ -712,6 +737,9 @@ mod tests {
     struct Mock {
         memory: RefCell<BTreeMap<u64, u8>>,
         fail: Option<u64>,
+        /// Every write that reached memory through the `Machine` interface, in order. A
+        /// post-hoc memory comparison cannot see a repeated or no-op write; the log counts.
+        writes: RefCell<Vec<(u64, Vec<u8>)>>,
     }
 
     impl Mock {
@@ -733,6 +761,9 @@ mod tests {
                 })
                 .collect()
         }
+        fn write_log(&self) -> Vec<(u64, Vec<u8>)> {
+            self.writes.borrow().clone()
+        }
     }
 
     impl Memory for Mock {
@@ -744,6 +775,7 @@ mod tests {
             if self.fail == Some(address) {
                 return Err("injected".into());
             }
+            self.writes.borrow_mut().push((address, bytes.to_vec()));
             self.set(address, bytes);
             Ok(())
         }
@@ -956,5 +988,168 @@ mod tests {
         let mut unknown = manifest();
         unknown["words"][0]["phase"] = json!("late");
         assert!(build(unknown).unwrap_err().contains("phase"));
+    }
+
+    /// The startup memory is dirty while the ready word is clear, the guest uses and then
+    /// clears the reservation, and the ready word arrives: placement and attachment happen at
+    /// that boundary and exactly once — the write log counts them, which a post-hoc memory
+    /// comparison cannot do for a repeated or no-op write.
+    #[test]
+    fn advance_waits_for_readiness_then_places_and_attaches_exactly_once() {
+        let machine = Mock::default();
+        for site in [SITE, SECOND] {
+            machine.set(site, &OLD.to_le_bytes());
+        }
+        machine.set(0x20_0000, &[0xa5; 64]); // the reservation is dirty at startup
+        let mut m = loaded();
+        // Readiness 0: nothing is written — no placement, no attachment.
+        m.advance(&machine, 1, &[], &[]).unwrap();
+        assert!(!m.placed && !m.attached());
+        assert!(machine.write_log().is_empty());
+        // The guest clears the reservation and sets the ready word.
+        machine.set(0x20_0000, &[0u8; 64]);
+        machine.set(READY, &1u32.to_le_bytes());
+        m.advance(&machine, 2, &[], &[]).unwrap();
+        assert!(m.placed && m.attached());
+        assert_eq!(
+            machine.write_log(),
+            vec![
+                (0x20_0000, payload()),
+                (SITE, NEW.to_le_bytes().to_vec()),
+                (SECOND, NEW.to_le_bytes().to_vec()),
+            ],
+            "payload once and each hook word once, nothing else"
+        );
+        // A third boundary: the words still hold their hooks — no new writes.
+        m.advance(&machine, 3, &[], &[]).unwrap();
+        assert_eq!(machine.write_log().len(), 3);
+        assert_eq!(m.report(&machine)["attached"], true);
+    }
+
+    /// A placement at load would be clobbered by the boot before the words attach: the
+    /// payload goes in while the reservation is free, the guest overwrites it, and the
+    /// immutable check at the ready word then refuses. This is the defect the deferred
+    /// placement fixes, kept as a contrast to the test above.
+    #[test]
+    fn placement_at_load_is_clobbered_before_the_ready_word() {
+        let machine = Mock::default();
+        for site in [SITE, SECOND] {
+            machine.set(site, &OLD.to_le_bytes());
+        }
+        machine.set(READY, &1u32.to_le_bytes());
+        let mut m = loaded();
+        m.place(&machine, &[], &[]).unwrap();
+        machine.set(0x20_0000, &[0x5a; 128]); // the boot overwrites the payload
+        assert!(
+            m.attach_if_ready(&machine, 1)
+                .unwrap_err()
+                .contains("differs"),
+            "the immutable check must read the boot data, not the payload"
+        );
+        assert!(!m.attached());
+        assert_eq!(machine.write_log().len(), 1, "only the early payload write");
+    }
+
+    /// The reservation is still occupied when the ready word arrives: the refusal precedes
+    /// every write, so the guest memory holds nothing the loader put there.
+    #[test]
+    fn advance_refuses_an_occupied_reservation_before_any_write() {
+        let machine = Mock::default();
+        for site in [SITE, SECOND] {
+            machine.set(site, &OLD.to_le_bytes());
+        }
+        machine.set(0x20_0000, &[0xa5; 64]); // never cleared
+        machine.set(READY, &1u32.to_le_bytes());
+        let mut m = loaded();
+        let error = m.advance(&machine, 1, &[], &[]).unwrap_err();
+        assert!(error.contains("occupied"), "{error}");
+        assert!(
+            machine.write_log().is_empty(),
+            "the refusal precedes every write"
+        );
+        assert!(!m.placed && !m.attached());
+    }
+
+    /// A reservation that intersects the startup memory refuses at the ready word, before
+    /// any write: the address check precedes both the occupancy check and the payload.
+    #[test]
+    fn advance_refuses_startup_memory_overlap_before_any_write() {
+        let machine = Mock::default();
+        for site in [SITE, SECOND] {
+            machine.set(site, &OLD.to_le_bytes());
+        }
+        machine.set(READY, &1u32.to_le_bytes());
+        let mut m = loaded();
+        // Startup memory covers the first 1.5 MiB of the mod's 2 MiB reservation.
+        let error = m
+            .advance(&machine, 1, &[(0x10_0000, 0x18_0000)], &[])
+            .unwrap_err();
+        assert!(error.contains("intersects startup memory"), "{error}");
+        assert!(
+            machine.write_log().is_empty(),
+            "the refusal precedes every write"
+        );
+        assert!(!m.placed && !m.attached());
+    }
+
+    /// A hook site that is also a discovery callee stub refuses at the ready word, before
+    /// any write: the payload is not placed behind a site the stubs will overwrite.
+    #[test]
+    fn advance_refuses_a_protected_hook_site_before_any_write() {
+        let machine = Mock::default();
+        for site in [SITE, SECOND] {
+            machine.set(site, &OLD.to_le_bytes());
+        }
+        machine.set(READY, &1u32.to_le_bytes());
+        let mut m = loaded();
+        let error = m.advance(&machine, 1, &[], &[SECOND]).unwrap_err();
+        assert!(error.contains("discovery callee stub"), "{error}");
+        assert!(
+            machine.write_log().is_empty(),
+            "the refusal precedes every write"
+        );
+        assert!(!m.placed && !m.attached());
+    }
+
+    /// A snapshot saved after the attach restores the ready word, the hook words and the
+    /// arena. Resuming with the mod: the ready word already holds, but the sites hold the
+    /// hook, not the stock word — `advance` refuses at its original-instruction check,
+    /// before placement, and the write log stays empty. This is the `--load-snapshot`
+    /// with `--mod` case: the refusal is the snapshot-resume contract, tested here
+    /// because the CLI path restores guest memory before the mod prepares.
+    #[test]
+    fn advance_refuses_a_restored_non_stock_site_before_placing() {
+        let machine = Mock::default();
+        for site in [SITE, SECOND] {
+            machine.set(site, &NEW.to_le_bytes()); // the post-attach hook words
+        }
+        machine.set(READY, &1u32.to_le_bytes()); // the ready word already holds
+        machine.set(0x20_0000, &[0x5a; 128]); // the arena is not empty
+        let mut m = loaded();
+        let error = m.advance(&machine, 1, &[], &[]).unwrap_err();
+        assert!(
+            error.contains("differs from its original instruction"),
+            "{error}"
+        );
+        assert!(
+            machine.write_log().is_empty(),
+            "the refusal precedes every write"
+        );
+        assert!(!m.placed && !m.attached());
+    }
+
+    /// `RunHost::open` runs exactly the two pure address checks at load, so a refusal there
+    /// cannot differ from the refusal `place` produces at the ready word: the same inputs,
+    /// address comparisons only, fixed when the run opens.
+    #[test]
+    fn the_open_time_address_checks_are_the_placement_checks() {
+        let m = loaded();
+        m.check_placement_addresses(&[], &[]).unwrap();
+        let overlap = m
+            .check_placement_addresses(&[(0x10_0000, 0x18_0000)], &[])
+            .unwrap_err();
+        assert!(overlap.contains("intersects startup memory"), "{overlap}");
+        let stub = m.check_placement_addresses(&[], &[SITE]).unwrap_err();
+        assert!(stub.contains("discovery callee stub"), "{stub}");
     }
 }

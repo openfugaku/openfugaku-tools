@@ -292,6 +292,16 @@ const WALL_STATUS_EVERY: Duration = Duration::from_secs(10);
 /// Live consumers ask for a new frame about thirty times a second.
 const LIVE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
+/// A prepared mod together with the placement checks this run supplies: the startup
+/// memory its reservations must avoid and the discovery stubs its hook sites must miss.
+/// The payload is written when the guest sets the load-ready word (see `RunHost::step`),
+/// not at load, because the boot overwrites the reservation before the mod attaches.
+struct Fujimod {
+    loaded: mod_loader::Loaded,
+    excluded: Vec<(u64, u64)>,
+    protected: Vec<u64>,
+}
+
 /// The stopped state of one prepared XP5 run, driven by a native frontend.
 pub struct RunHost {
     configuration: ResolvedConfiguration,
@@ -311,7 +321,7 @@ pub struct RunHost {
     next_wall_status: Instant,
     slice: u64,
     patches: crate::patch::Schedule,
-    fujimod: Option<mod_loader::Loaded>,
+    fujimod: Option<Fujimod>,
     interrupted: Arc<AtomicBool>,
     limits: crate::host::Limits,
     save_snapshot: Option<PathBuf>,
@@ -568,7 +578,7 @@ impl RunHost {
                 sha256: &firmware.source_sha256,
                 model: fujimod_emulator_cpu::Model::ArmV8A,
             };
-            let mut loaded = mod_loader::prepare(target, &mod_specs, |address, word| {
+            let loaded = mod_loader::prepare(target, &mod_specs, |address, word| {
                 firmware.expect_word(address, word, "mod patch site")
             })?;
             let mut excluded = firmware
@@ -579,13 +589,19 @@ impl RunHost {
             for preload in &state.preload {
                 excluded.push((preload.address, super::manifest::preload_length(preload)?));
             }
-            let stubbed: Vec<u64> = callee_stubs.iter().map(|stub| stub.address).collect();
-            loaded.place(
-                &mod_loader::BoardMachine(&session.board),
-                &excluded,
-                &stubbed,
-            )?;
-            Some(loaded)
+            let protected: Vec<u64> = callee_stubs.iter().map(|stub| stub.address).collect();
+            // Fail fast on the address-only placement checks: both inputs are fixed here, so
+            // a refusal at the ready word could not differ from a refusal now. The occupancy
+            // check stays in `place`: it reads guest memory, which changes in between.
+            loaded.check_placement_addresses(&excluded, &protected)?;
+            // Placement is deferred to the load-ready word (see `step`): the guest's boot
+            // overwrites the reservation before the mod attaches, so writing the payload here
+            // would be clobbered before the immutable check reads it back.
+            Some(Fujimod {
+                loaded,
+                excluded,
+                protected,
+            })
         };
         for (port, pin, high) in gpio {
             inputs.gpio(&mut session, usize::from(port), usize::from(pin), high)?;
@@ -801,8 +817,13 @@ impl RunHost {
             eprintln!("FUJIMOD XP5 usb: cable plugged in (tick {now})");
         }
         let next_patch = patches.advance(&session.board, now, *start, *ticks_per_second)?;
-        if let Some(loaded) = fujimod.as_mut() {
-            loaded.attach_if_ready(&mod_loader::BoardMachine(&session.board), now)?;
+        if let Some(fujimod) = fujimod.as_mut() {
+            fujimod.loaded.advance(
+                &mod_loader::BoardMachine(&session.board),
+                now,
+                &fujimod.excluded,
+                &fujimod.protected,
+            )?;
         }
         while let Some(&(at, at_ms, (port, pin, high))) = timed_gpio.front() {
             if at > now {
@@ -1129,8 +1150,10 @@ impl RunHost {
                     .map_err(|error| format!("board-state.json: {error}"))
             });
         post_mortem(&session.board, &run_directory, &dumps, &hashes);
-        if let Some(loaded) = &fujimod {
-            let report = loaded.report(&mod_loader::BoardMachine(&session.board));
+        if let Some(state) = &fujimod {
+            let report = state
+                .loaded
+                .report(&mod_loader::BoardMachine(&session.board));
             eprintln!("FUJIMOD XP5 mod status: {report}");
             if let Err(error) =
                 std::fs::write(run_directory.join("mod-status.json"), report.to_string())
