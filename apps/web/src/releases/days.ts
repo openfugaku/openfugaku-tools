@@ -82,11 +82,69 @@ export function cameraHistory(history: readonly SiteRelease[], model: string) {
     const changes = blocks.filter(
       (block, i) => !heading(block) || (i + 1 < blocks.length && !heading(blocks[i + 1])),
     );
-    return { ...group, introductions: notes.introductions, changes: changes.join('\n\n') };
+    // Another camera's first release is no news for this one.
+    const introductions = notes.newCameras
+      .filter((camera) => camera.model !== model)
+      .reduce((text, other) => text.replace(other.text, ''), notes.introductions)
+      .trim();
+    return { ...group, introductions, highlights: notes.highlights, changes: changes.join('\n\n') };
   });
 }
 
 const sections = ["What's new", 'Fixed', 'What to test'];
+
+/** A new feature a release puts forward, and the cameras that have it. */
+export interface Highlight {
+  readonly models: readonly string[];
+  readonly title: string;
+  readonly text: string;
+}
+
+function highlight(line: string, models: readonly string[]): Highlight | undefined {
+  const match = /^- \*\*([^*]+)\*\* (.+?)(?: \(([^()]+)\))?$/.exec(line.trim());
+  if (!match) return;
+  const named = match[3]?.split(', ');
+  if (!named?.every((name) => models.includes(name)))
+    return { models, title: match[1], text: match[2] + (named ? ` (${match[3]})` : '') };
+  return { models: named, title: match[1], text: match[2] };
+}
+
+/** Take a build's highlights and its first releases of a camera out of its notes. Both open
+ * the notes the release tool publishes; a camera's introduction can have its own headings. */
+function takeWritten(notes: string, models: readonly string[]) {
+  const [head, ...parts] = notes.replace(/\r\n?/g, '\n').split(/^(?=## )/m);
+  const rest = [head];
+  const highlights: Highlight[] = [];
+  const newCameras: { model: string; text: string }[] = [];
+  let introducing = false;
+  for (const part of parts) {
+    const end = part.indexOf('\n');
+    const heading = part.slice(3, end < 0 ? undefined : end).trim();
+    const body = end < 0 ? '' : part.slice(end);
+    const model = /^New camera: (.+)$/.exec(heading)?.[1];
+    if (model) {
+      newCameras.push({ model, text: '# New camera: ' + model + '\n\n' + body.trim() });
+      introducing = true;
+      continue;
+    }
+    if (heading === 'Highlights') {
+      const lines = body.split('\n').filter((line) => line.trim());
+      const items = lines.map((line) => highlight(line, models));
+      if (items.every((item) => item !== undefined)) {
+        highlights.push(...items);
+        introducing = false;
+        continue;
+      }
+    }
+    if (introducing && !sections.includes(heading)) {
+      newCameras[newCameras.length - 1].text += '\n\n' + part.trimEnd();
+      continue;
+    }
+    introducing = false;
+    rest.push(part);
+  }
+  return { notes: rest.join(''), highlights, newCameras };
+}
 
 /** The parts of an entry's notes. The home page and the release page always show what
  * was written for readers and fold the changes. */
@@ -95,6 +153,10 @@ export interface EntryNotes {
   readonly lead: string;
   /** Notes with their own title, such as a camera's first release. */
   readonly introductions: string;
+  /** The introductions that are about one camera; `introductions` has them too. */
+  readonly newCameras: readonly { readonly model: string; readonly text: string }[];
+  /** The highlights the release itself names. */
+  readonly highlights: readonly Highlight[];
   readonly changes: string;
 }
 
@@ -102,26 +164,42 @@ export interface EntryNotes {
  * A release that is not a day's entry keeps its notes whole, as its changes. */
 export function entryNotes(group: ReleaseGroup): EntryNotes {
   if (!releaseDay(group.version))
-    return { lead: '', introductions: '', changes: group.builds[0].notes };
+    return {
+      lead: '',
+      introductions: '',
+      newCameras: [],
+      highlights: [],
+      changes: group.builds[0].notes,
+    };
   const leads: string[] = [];
   const notes = new Map<string, Map<string, Set<string>>>();
   const introductions: string[] = [];
   const extra: string[] = [];
+  const newCameras: { model: string; text: string }[] = [];
+  const highlights = new Map<string, Highlight>();
   for (const build of group.builds) {
-    const lines = build.notes
-      .replace(/\r\n?/g, '\n')
+    const shipped = /^Cameras: (.+)\.$/m.exec(build.notes)?.[1].split(', ') ?? build.models ?? [];
+    const written = takeWritten(build.notes, shipped);
+    newCameras.push(...written.newCameras);
+    for (const item of written.highlights) {
+      const key = item.title + '\n' + item.text;
+      const models = [...(highlights.get(key)?.models ?? []), ...item.models];
+      highlights.set(key, { ...item, models: releaseModels(models) });
+    }
+    const lines = written.notes
       .split('\n')
       .map((line) => line.trim())
       .filter(Boolean);
     if (lines[0] === '# Fujimod ' + build.version) lines.shift();
     if (!lines.length) continue;
     if (lines[0].startsWith('# ')) {
-      introductions.push(build.notes.trim());
+      introductions.push(written.notes.trim());
       continue;
     }
     const cameras = /^Cameras: (.+)\.$/.exec(lines[0]);
     const models = cameras ? cameras[1].split(', ') : (build.models ?? []);
     if (cameras) lines.shift();
+    if (!lines.length) continue;
     const firstList = lines.findIndex((line) => line.startsWith('## '));
     const lead = lines.slice(0, Math.max(firstList, 0));
     if (lead.some((line) => /^(?:[-*+#>`]|\d+\. )/.test(line))) lead.length = 0;
@@ -135,7 +213,7 @@ export function entryNotes(group: ReleaseGroup): EntryNotes {
           !line.startsWith('- ') && !(line.startsWith('## ') && sections.includes(line.slice(3))),
       )
     ) {
-      extra.push('## ' + build.version + '\n\n' + build.notes);
+      extra.push('## ' + build.version + '\n\n' + written.notes);
       continue;
     }
     if (lead.length) leads.push(lead.join('\n\n'));
@@ -170,7 +248,9 @@ export function entryNotes(group: ReleaseGroup): EntryNotes {
   }
   return {
     lead: leads.join('\n\n'),
-    introductions: introductions.join('\n\n'),
+    introductions: [...newCameras.map(({ text }) => text), ...introductions].join('\n\n'),
+    newCameras,
+    highlights: [...highlights.values()],
     changes: [...blocks, ...extra].join('\n\n'),
   };
 }

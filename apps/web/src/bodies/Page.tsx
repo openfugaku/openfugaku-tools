@@ -358,7 +358,11 @@ function VersionHistory(props: { model: string }) {
               <span class="body-latest-label">Latest</span>
               <VersionDate release={latest()} />
             </header>
-            <ReleaseHighlights version={latest().version} model={props.model} />
+            <ReleaseHighlights
+              version={latest().version}
+              model={props.model}
+              published={latest().highlights}
+            />
             <details>
               <summary>All changes in {latest().version}</summary>
               <VersionNotes release={latest()} />

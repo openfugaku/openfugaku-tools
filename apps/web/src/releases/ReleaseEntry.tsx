@@ -9,8 +9,11 @@ import { entryNotes, type ReleaseGroup } from './days';
 export function ReleaseEntry(props: { entry: ReleaseGroup; foldIntroductions?: boolean }) {
   const notes = createMemo(() => entryNotes(props.entry));
   const title = () => 'Fujimod ' + props.entry.version;
+  // The home page's list is picked by hand; the release page shows the release's own.
+  const published = () => (props.foldIntroductions ? [] : notes().highlights);
   const written = () =>
     !!notes().lead ||
+    !!published().length ||
     props.entry.version === highlights.release ||
     (!props.foldIntroductions && !!notes().introductions);
   const folded = () =>
@@ -27,13 +30,13 @@ export function ReleaseEntry(props: { entry: ReleaseGroup; foldIntroductions?: b
   const [opened, setOpened] = createSignal(false);
   return (
     <>
-      <Show
-        when={notes().lead}
-        fallback={
-          <ReleaseHighlights version={props.entry.version} keep={props.foldIntroductions} />
-        }
-      >
-        <ReleaseNotes text={notes().lead} />
+      <Show when={notes().lead}>{(text) => <ReleaseNotes text={text()} />}</Show>
+      <Show when={!notes().lead || published().length}>
+        <ReleaseHighlights
+          version={props.entry.version}
+          published={published()}
+          keep={props.foldIntroductions}
+        />
       </Show>
       <Show when={!props.foldIntroductions && notes().introductions}>
         {(text) => <ReleaseNotes text={text()} />}
