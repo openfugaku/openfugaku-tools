@@ -107,6 +107,13 @@ const layouts: Record<string, Layout> = {
       ['mic', 'phones'],
     ],
   },
+  'GFX50S II': {
+    left: [
+      ['mic', 'phones'],
+      ['typeC', 'micro', 'sync'],
+    ],
+    right: [['release']],
+  },
   GFX100S: {
     left: [
       ['mic', 'phones'],
@@ -226,7 +233,7 @@ function outline(m: string, d: number, h: number, left: boolean) {
     forty = m === 'X70';
   const big = m.startsWith('GFX'),
     sports = m.startsWith('X-H') || m.startsWith('X-S');
-  const hump = m.startsWith('X-T') || sports || m === 'GFX100S' || m === 'GFX100 II';
+  const hump = m.startsWith('X-T') || sports || ['GFX50S II', 'GFX100S', 'GFX100 II'].includes(m);
   const fixed =
     bridge ||
     x100 ||
@@ -423,6 +430,7 @@ export function side(model: string, view: 'left' | 'right', depth: number, h: nu
       'GFX100 II',
       'GFX100RF',
       'GFX100S',
+      'GFX50S II',
     ].includes(model);
   if (!rows && !focus && !ring && !slot && !flash) return '';
   const { art, x, lug } = outline(model, depth, h, left);

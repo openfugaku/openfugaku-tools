@@ -23,6 +23,10 @@
     "name": "gfx-50s",
     "description": "Fujifilm GFX 50S"
   },
+  "gfx50sii-212": {
+    "name": "gfx50s-ii",
+    "description": "Fujifilm GFX50S II (X-Processor 4)"
+  },
   "x10-201": {
     "name": "x10",
     "description": "Fujifilm X10"

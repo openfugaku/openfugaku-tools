@@ -44,7 +44,18 @@
     {
       "name": "X-Processor 4",
       "years": "2018–2021",
-      "models": ["X-T3", "X-T30", "X-Pro3", "X-T4", "X100V", "X-S10", "X-E4", "X-T30 II", "GFX100S"]
+      "models": [
+        "X-T3",
+        "X-T30",
+        "X-Pro3",
+        "X-T4",
+        "X100V",
+        "X-S10",
+        "X-E4",
+        "X-T30 II",
+        "GFX100S",
+        "GFX50S II"
+      ]
     }
   ],
   [
