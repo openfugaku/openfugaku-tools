@@ -206,6 +206,12 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            "xs20-330" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xs20/3.30/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             "xt5-431" => Some(
                 toml::from_str(include_str!(
                     "../../../../catalog/firmware/xt5/4.31/xp5-boot/card-handoff.toml"
@@ -603,6 +609,30 @@ mod tests {
         assert_eq!(park.len(), 24);
         assert_eq!(&park[..4], &0xd503_207fu32.to_le_bytes()); // wfi
         assert_eq!(&park[16..], &0x1234_5678_9abc_def0u64.to_le_bytes());
+    }
+
+    #[test]
+    fn the_xs20_card_handoff_lists_setup_windows_and_secondary_wake() {
+        let handoff = Handoff::for_firmware("xs20-330").unwrap().unwrap();
+        assert_eq!(
+            (
+                handoff.pc,
+                handoff.sp,
+                handoff.slot,
+                handoff.stage_max_bytes
+            ),
+            (0xff80_0000, 0xff83_c000, 0xff9b_0000, 0x3c000)
+        );
+        assert_eq!(handoff.secondary_wake_entry, Some(0));
+        assert_eq!(handoff.power_controller_registers["0"], 0x8202);
+        assert_eq!(handoff.power_controller_registers["10"], 0x0002);
+        assert_eq!(handoff.device.len(), 4);
+        assert_eq!(handoff.window_options.len(), 1);
+        assert_eq!(handoff.window_options[0].base, 0xff90_7000);
+        assert_eq!(
+            super::super::boot_rom_use("xs20-330", fujimod_catalog_configuration::RunStart::SdCard),
+            crate::BootRomUse::Optional
+        );
     }
 
     #[test]
