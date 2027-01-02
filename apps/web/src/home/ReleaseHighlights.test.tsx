@@ -9,7 +9,10 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
 });
-function show(version: string, options: { model?: string; keep?: boolean } = {}) {
+function show(
+  version: string,
+  options: Omit<Parameters<typeof ReleaseHighlights>[0], 'version'> = {},
+) {
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(() => <ReleaseHighlights version={version} {...options} />, host);
@@ -40,6 +43,15 @@ test('a camera page shows only the highlights that name the camera', () => {
   expect([...host.querySelectorAll('b')].map((el) => el.textContent)).toEqual(
     items.map(({ title }) => title),
   );
+});
+
+test('a release’s own highlights replace the list', () => {
+  const published = [{ models: ['X-T20'], title: 'RAW editor', text: 'Edit RAW photos.' }];
+  for (const version of ['2028.01.04', highlights.release])
+    expect(show(version, { published, model: 'X-T20' }).querySelector('b')?.textContent).toBe(
+      'RAW editor',
+    );
+  expect(show('2028.01.04', { published, model: 'X70' }).textContent).toBe('');
 });
 
 test('highlights name cameras that have a page', () => {
