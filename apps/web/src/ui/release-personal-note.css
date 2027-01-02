@@ -1,4 +1,5 @@
-.release-personal-note {
+.release-personal-note,
+.contributor-note {
   position: relative;
   width: min(600px, calc(100% - 28px));
   margin: 24px auto 96px;
@@ -11,18 +12,24 @@
   color: var(--dim);
   font-size: 13px;
 }
-.release-personal-note > time {
+.release-personal-note > time,
+.contributor-note > time {
   display: block;
   margin-bottom: 1em;
 }
-.release-personal-note p {
+.release-personal-note p,
+.contributor-note p {
   margin: 0 0 1em;
 }
 .release-personal-note b {
   color: #eee;
 }
-.release-personal-note .note-signature {
+.release-personal-note .note-signature,
+.contributor-note .note-signature {
   margin-top: 28px;
+}
+.contributor-note {
+  margin-bottom: 56px;
 }
 .release-personal-note .note-socials {
   display: grid;
