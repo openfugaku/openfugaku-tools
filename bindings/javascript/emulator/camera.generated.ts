@@ -243,11 +243,15 @@ export interface RecReport {
 }
 
 /**
-* An external data CRC failure on the card's data lines. It never selects a
-* filesystem result: the host reports SDHCI data CRC error status and the
-* guest's own recovery runs.
+* An external failure of a transfer on the card's data lines. It never
+* selects a filesystem result: the host reports what its registers would
+* show, and the guest's own recovery runs.
 */
 export interface DataFault {
+    /**
+     * Omitted, a data CRC error.
+     */
+    kind?: DataFaultKind;
     direction: DataDirection;
     /**
      * Sector whose transfer fails; `None` selects each transfer's first sector.
@@ -261,6 +265,10 @@ export interface DataFault {
      * Matching multi-block transfers that fail, firmware retries included.
      */
     occurrences: number;
+    /**
+     * Matching transfers that still complete before the first failure.
+     */
+    after_transfers?: number;
 }
 
 /**
@@ -354,6 +362,11 @@ export interface SessionState {
     poweredOn: boolean;
     poweredOff: boolean;
 }
+
+/**
+* How a declared transfer fails. The guest's own driver does the recovery.
+*/
+export type DataFaultKind = "crc_error" | "no_answer" | "lost_completion";
 
 /**
 * Inputs since the last checkpoint, replayable by `replay`.
@@ -467,6 +480,7 @@ export interface ControlChoice {
 }
 
 export interface DataFaultEvent {
+    kind?: DataFaultKind;
     command: number;
     sector: number;
     transferred: number;
