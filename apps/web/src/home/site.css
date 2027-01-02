@@ -21,8 +21,7 @@ footer a {
   text-decoration: none;
 }
 
-.shell .release-personal-note,
-.shell .contributor-note {
+.shell .release-personal-note {
   width: min(600px, 100%);
 }
 

@@ -17,17 +17,8 @@ test.each(['0.3.0', 'v0.3.1'])('thanks the camera contributors and CI donors on 
     host,
   );
   try {
-    expect([...host.querySelectorAll('article')].map((note) => note.ariaLabel)).toEqual([
-      'A note from Marian',
-      'A note from Jake',
-    ]);
-    expect(host.querySelector<HTMLTimeElement>('.release-personal-note time')?.dateTime).toBe(
-      '2026-12-16',
-    );
+    expect(host.querySelector('time')?.dateTime).toBe('2026-12-16');
     expect(host.textContent).toContain('X-E2 and X-E2S');
-    const marian = host.querySelector('.contributor-note');
-    expect(marian?.querySelector('time')?.dateTime).toBe('2027-01-02');
-    expect(marian?.textContent).toContain('X-T20 is now officially available');
     expect([...host.querySelectorAll('a')].map((a) => a.textContent)).toEqual([
       'Christopher',
       'Shane',
@@ -39,9 +30,7 @@ test.each(['0.3.0', 'v0.3.1'])('thanks the camera contributors and CI donors on 
       'Buy me a coffee',
     ]);
     expect(host.querySelector('a[href*="discord.com/users/"]')).toBeNull();
-    expect(host.querySelector('.release-personal-note .note-signature')?.textContent).toContain(
-      'Jake',
-    );
+    expect(host.querySelector('.note-signature')?.textContent).toContain('Jake');
   } finally {
     dispose();
   }
