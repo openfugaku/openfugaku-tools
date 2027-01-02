@@ -1943,17 +1943,34 @@ fn block_window(
         BlockDevice::Temperature { .. } => "soc-temperature",
         BlockDevice::InterprocessorMailbox { .. } => "interprocessor-mailbox",
         BlockDevice::AudioSerial { reset_offset, .. } => {
-            match run
+            // The camera's audio input option, or the signal the run configuration declares.
+            let profile = run
+                .preset
+                .as_ref()
+                .and_then(|preset| preset.factory_options.audio_input_profile.as_ref())
+                .map(|profile| match profile {
+                    fujimod_catalog_configuration::RunAudioInputProfile::DeclaredSilentStereoPcm48000 => {
+                        (48_000, 0, 0)
+                    }
+                });
+            let declared = run
                 .audio_signals
                 .iter()
                 .find(|signal| signal.block_id == block.id)
-            {
-                Some(signal) => {
-                    options.insert("sample_rate_hz".into(), integer(signal.sample_rate_hz));
-                    options.insert("tone_hz".into(), integer(signal.tone_hz));
+                .map(|signal| {
+                    (
+                        signal.sample_rate_hz,
+                        signal.tone_hz,
+                        signal.tone_amplitude_thousandths,
+                    )
+                });
+            match profile.or(declared) {
+                Some((sample_rate_hz, tone_hz, amplitude_thousandths)) => {
+                    options.insert("sample_rate_hz".into(), integer(sample_rate_hz));
+                    options.insert("tone_hz".into(), integer(tone_hz));
                     options.insert(
                         "tone_amplitude".into(),
-                        toml::Value::Float(f64::from(signal.tone_amplitude_thousandths) / 1000.0),
+                        toml::Value::Float(f64::from(amplitude_thousandths) / 1000.0),
                     );
                     "audio-serial"
                 }
@@ -3989,6 +4006,48 @@ mod image_sensor_tests {
             number("generator_timing_shutter"),
             number("generator_timing_clock_hz"),
         )
+    }
+
+    /// The camera's audio input option gives both audio serial blocks a silent 48 kHz input,
+    /// whether the run configuration declares a signal for them or not, and changes nothing else.
+    #[test]
+    fn the_audio_input_option_reaches_the_audio_serial_blocks() {
+        for (id, declared) in [
+            ("x100vi-131", false),
+            ("xt5-432", true),
+            ("xm5-130", true),
+            ("xs20-330", true),
+        ] {
+            let windows = |resolved: &ResolvedConfiguration| {
+                device_windows(resolved, &super::catalog_dram(resolved))
+                    .unwrap()
+                    .into_iter()
+                    .map(|window| (window.base, window.kind, window.options))
+                    .collect::<Vec<_>>()
+            };
+            let mut resolved = ResolvedConfiguration::bundled(id).unwrap();
+            assert_ne!(resolved.configuration.audio_signals.is_empty(), declared);
+            let plain = windows(&resolved);
+            let preset = resolved.configuration.preset.as_mut().unwrap();
+            preset.factory_options.audio_input_profile = Some(
+                fujimod_catalog_configuration::RunAudioInputProfile::DeclaredSilentStereoPcm48000,
+            );
+            let silent = windows(&resolved);
+            assert_eq!(plain.len(), silent.len());
+            let changed: Vec<_> = plain
+                .iter()
+                .zip(&silent)
+                .filter(|(plain, silent)| plain != silent)
+                .map(|(_, silent)| silent)
+                .collect();
+            assert_eq!(changed.len(), 2, "{id}");
+            for (_, kind, options) in changed {
+                assert_eq!(kind, "audio-serial", "{id}");
+                assert_eq!(options["sample_rate_hz"].as_integer(), Some(48_000));
+                assert_eq!(options["tone_hz"].as_integer(), Some(0));
+                assert_eq!(options["tone_amplitude"].as_float(), Some(0.));
+            }
+        }
     }
 
     #[test]
