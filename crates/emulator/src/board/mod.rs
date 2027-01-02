@@ -3114,18 +3114,29 @@ impl Board {
                         break;
                     }
                     if !blocks {
-                        // The engine counted every entry that reached the
-                        // observer, the stopped one too; that one runs again.
-                        let consumed = s.run_entries[core].saturating_sub(1);
-                        limit = limit.saturating_sub(consumed as usize);
-                        s.run_entries[core] = 0;
+                        // The engine counts each run from zero, and an engine
+                        // that reaches the observer only now and then (Dynarmic)
+                        // has fewer entries than instructions: account the
+                        // stopped run and resume with what is left of the
+                        // budget, as after a fetch fault below.
+                        s.sync(&**cpu, core)?;
+                        limit = budget.saturating_sub((s.instructions[core] - entered) as usize);
                         if limit == 0 {
+                            // Charged: the last run's progress stays accounted.
                             break;
                         }
+                        s.accounted[core] = 0;
+                        run_start = s.instructions[core];
+                        s.run_entries[core] = 0;
                     }
                     drop(s);
+                    // Resume in the instruction set the run stopped in: ARM
+                    // code (a boot ROM) resumed as Thumb decodes garbage.
+                    let resume = scalar(&**cpu, Register::Pc)?;
+                    let thumb = cpu.model() == fujimod_emulator_cpu::Model::CortexM4
+                        || scalar(&**cpu, Register::Pstate)? & 0x20 != 0;
                     result = cpu.run(Run {
-                        begin: scalar(&**cpu, Register::Pc)? | 1,
+                        begin: if thumb { resume | 1 } else { resume },
                         until: None,
                         watchdog_us: 0,
                         instructions: (!blocks).then_some(limit),
@@ -3152,16 +3163,17 @@ impl Board {
                 {
                     let mut s = self.state.borrow_mut();
                     s.sync(&**cpu, core)?;
-                    s.accounted[core] = 0;
-                    run_start = s.instructions[core];
-                    s.run_entries[core] = 0;
                     if !blocks {
                         limit = budget.saturating_sub((s.instructions[core] - entered) as usize);
                         if limit == 0 {
+                            // Charged: the faulted run's progress stays accounted.
                             result = Ok(fujimod_emulator_cpu::Exit::Stopped);
                             break;
                         }
                     }
+                    s.accounted[core] = 0;
+                    run_start = s.instructions[core];
+                    s.run_entries[core] = 0;
                 }
                 let resume = scalar(&**cpu, Register::Pc)?;
                 result = if native_mprofile {

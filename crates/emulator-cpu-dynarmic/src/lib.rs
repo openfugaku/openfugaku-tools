@@ -4770,11 +4770,20 @@ impl Core {
 
     unsafe extern "C" fn read_code(user_data: *mut c_void, address: u32, output: *mut u32) -> bool {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
-        if let Ok(Ok(word)) = shared.fetch_code(address, true) {
-            unsafe { *output = word };
-            true
-        } else {
-            false
+        // The status crosses into C++ as a whole byte. Returned straight from
+        // a match on the nested Result, LLVM built `false` from an unmasked
+        // tag byte of the Err variant's string pointer, which C++ read as
+        // true and then translated an unwritten word as code.
+        let word = match shared.fetch_code(address, true) {
+            Ok(Ok(word)) => Some(word),
+            _ => None,
+        };
+        match std::hint::black_box(word) {
+            Some(word) => {
+                unsafe { *output = word };
+                true
+            }
+            None => false,
         }
     }
 
