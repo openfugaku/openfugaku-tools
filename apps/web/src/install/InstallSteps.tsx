@@ -167,6 +167,12 @@ export function InstallSteps(props: {
             Unzip the download to the SD card’s top level (<FileList files={props.files} />
             ).
           </p>
+          <Show when={props.files.includes('FUJIMOD')}>
+            <p>
+              If the SD card already has a <code>FUJIMOD</code> folder, merge the new one into it.
+              Replacing the folder deletes your settings, recipes and films.
+            </p>
+          </Show>
           <Show when={props.boot?.holdUntilShooting}>
             <p>
               Delete any firmware update (<code>.DAT</code>) file from the SD card.
