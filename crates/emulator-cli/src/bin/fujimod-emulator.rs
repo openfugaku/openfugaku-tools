@@ -1110,6 +1110,9 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     let mut patches =
         boot::patch::Schedule::from_path(boot_options.path(&run.patch).as_deref(), &[])?;
     let stubbed = stubs.iter().map(|stub| stub.address).collect::<Vec<_>>();
+    if let Some(loaded) = &loaded_mod {
+        loaded.check_placement(&[], &stubbed)?;
+    }
     let start = session.board.now();
     let mut next_status = status.map(|_| start);
     let mut next_frame = session.board.now();
@@ -1130,7 +1133,6 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
                 loaded.advance(
                     &boot::mod_loader::BoardMachine(&session.board),
                     session.board.now(),
-                    &stubbed,
                 )?;
             }
             Ok(key_deadline.into_iter().chain(patch_deadline).min())
@@ -1429,6 +1431,9 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         .map(|specification| boot::host::parse_stub(specification))
         .collect::<Result<Vec<_>, _>>()?;
     let stubbed = stubs.iter().map(|stub| stub.address).collect::<Vec<_>>();
+    if let Some(loaded) = &loaded_mod {
+        loaded.check_placement(&[], &stubbed)?;
+    }
     let boot::application::Board::Shared(session) = &mut started.board;
     for change in &options.scene_start {
         session.change_scene(change)?;
@@ -1525,7 +1530,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             positions.advance(session, &resolved.reference, board.ticks_per_second, now)?
         };
         if let Some(loaded) = &mut loaded_mod {
-            loaded.advance(&board.board, now, &stubbed)?;
+            loaded.advance(&board.board, now)?;
         }
         if next_status.is_some_and(|at| at <= now) {
             let boot::application::Board::Shared(session) = &board.board;

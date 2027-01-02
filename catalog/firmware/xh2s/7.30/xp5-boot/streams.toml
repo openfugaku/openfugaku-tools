@@ -1,5 +1,4 @@
 update_sha256 = "87c566c1ff6343e4c7463a4ef968183f41d1f24cc63d610433d3a387b13f731b"
-verification = []
 
 [[sections]]
 name = "stream-00300274"
@@ -24,3 +23,11 @@ size = 123712
 dat_offset = 393844
 encoding = "raw"
 sha256 = "2980c96368f02dbdb42ad70cdd9d5b0613d4cd391226b22321d359bbff7135a0"
+
+[[verification]]
+name = "stream-00f20274"
+address = 83849216
+dat_offset = 15860340
+decoded_size = 14823424
+encoding = "method4"
+sha256 = "835c88113270f440d1b3cc628930eb37169fb17f1b0070c6cb65633337909575"
