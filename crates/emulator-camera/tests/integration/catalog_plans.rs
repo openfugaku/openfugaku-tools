@@ -44,6 +44,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("gfx100rf-114", Gap(NO_XP5_INPUTS)),
     ("gfx100s-213", Gap(PLAN)),
     ("gfx50r-311", Gap(PLAN)),
+    ("gfx50sii-212", Gap(NO_START)),
     ("x100-211", Gap(NO_START)),
     ("x100f-212", Started(Application)),
     ("x100s-121", Started(Exr2)),
