@@ -7,3 +7,4 @@ pub mod hid_touch_panel;
 pub mod i2c;
 pub mod register_status;
 pub mod touch_controller;
+pub mod xm5_touch_panel;

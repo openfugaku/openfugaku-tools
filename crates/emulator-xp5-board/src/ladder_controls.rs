@@ -21,7 +21,7 @@ use fujimod_catalog_configuration::{
 };
 use fujimod_catalog_controls::{ControlLadder, LadderWire, PhysicalControls};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_emulator_devices::parts::pins::Pin;
+use fujimod_emulator_devices::{graph::DeviceWindow, parts::pins::Pin};
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
@@ -2134,6 +2134,15 @@ fn extension_ids(
 
 /// Catalog identities and labels of the resolved body's ladder controls.
 pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Names, String> {
+    panel_names_with_windows(resolved, &[])
+}
+
+/// Names for a native run, including an explicitly selected experimental X-M5 register panel.
+/// The default catalog and other bodies keep their existing control mapping.
+pub fn panel_names_with_windows(
+    resolved: &ResolvedConfiguration,
+    windows: &[DeviceWindow],
+) -> Result<crate::panel::Names, String> {
     let body = &resolved.reference.body.id;
     let document = resolved
         .reference
@@ -2198,9 +2207,9 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
             Some(fujimod_catalog_controls::ControlBehavior::Touch)
         )
     }) {
-        Some((id, control)) => {
-            touch_panel_target(resolved)?.map(|target| ((id.clone(), control.name.clone()), target))
-        }
+        Some((id, control)) => touch_panel_target(resolved)?
+            .or_else(|| xm5_manifest_touch_target(resolved, windows))
+            .map(|target| ((id.clone(), control.name.clone()), target)),
         None => None,
     };
     let lens_aperture_ring = lens_ring(&controls, &positions);
@@ -2320,6 +2329,41 @@ fn touch_panel_target(
         .find(|block| block.id == wire.source_id)
         .ok_or_else(|| format!("touch panel bus {} is not a block", wire.source_id))?;
     Ok(Some((format!("{:#x}", bus.base), width, height)))
+}
+
+/// Offer the named contact input only for the manifest-selected, stock-guest-verified
+/// X-M5 1.30 register endpoint. This is not a default catalog wiring or a claim
+/// about the physical controller's reset/power behavior.
+fn xm5_manifest_touch_target(
+    resolved: &ResolvedConfiguration,
+    windows: &[DeviceWindow],
+) -> Option<(String, u16, u16)> {
+    use fujimod_emulator_parts_controls::xm5_touch_panel::{HEIGHT, WIDTH};
+    if resolved.reference.body.id != "xm5" || resolved.reference.firmware.id != "xm5-130" {
+        return None;
+    }
+    let window = windows.iter().find(|window| {
+        window.base == 0xff926000 && window.size == 0x1000 && window.kind == "i2c-controller"
+    })?;
+    window
+        .options
+        .get("targets")?
+        .as_array()?
+        .iter()
+        .find(|target| {
+            target.get("address").and_then(toml::Value::as_integer) == Some(0x20)
+                && target
+                    .get("part")
+                    .and_then(|part| part.get("kind"))
+                    .and_then(toml::Value::as_str)
+                    == Some("xm5-touch-panel")
+                && target
+                    .get("part")
+                    .and_then(|part| part.get("interrupt"))
+                    .and_then(toml::Value::as_integer)
+                    == Some(102)
+        })?;
+    Some((format!("{:#x}", window.base), WIDTH, HEIGHT))
 }
 
 /// The run's sample on one channel of its single ADC block input.
@@ -2739,6 +2783,59 @@ mod tests {
         );
         assert_eq!(names.positions["mode"].0, "mode_dial");
         assert_eq!(names.positions["film"].0, "film_simulation_dial");
+    }
+
+    #[test]
+    fn xm5_manifest_touchscreen_is_opt_in() {
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let window = |base, address, interrupt, kind: &str| DeviceWindow {
+            base,
+            size: 0x1000,
+            kind: "i2c-controller".into(),
+            domain: None,
+            options: toml::from_str(&format!(
+                "targets = [{{address={address}, part={{kind='{kind}', interrupt={interrupt}}}}}]"
+            ))
+            .unwrap(),
+        };
+        let valid = window(0xff926000, 0x20, 102, "xm5-touch-panel");
+        assert!(panel_names(&resolved).unwrap().touch_screen.is_none());
+        assert_eq!(
+            panel_names_with_windows(&resolved, &[valid.clone()])
+                .unwrap()
+                .touch_screen,
+            Some((
+                ("touchscreen".into(), "Touch screen".into()),
+                ("0xff926000".into(), 720, 480)
+            ))
+        );
+        for wrong in [
+            window(0xff925000, 0x20, 102, "xm5-touch-panel"),
+            window(0xff926000, 0x24, 102, "xm5-touch-panel"),
+            window(0xff926000, 0x20, 103, "xm5-touch-panel"),
+            window(0xff926000, 0x20, 102, "retained-registers"),
+        ] {
+            assert!(
+                panel_names_with_windows(&resolved, &[wrong])
+                    .unwrap()
+                    .touch_screen
+                    .is_none()
+            );
+        }
+        let other = ResolvedConfiguration::bundled("xh2s-730").unwrap();
+        assert!(
+            panel_names_with_windows(&other, &[valid.clone()])
+                .unwrap()
+                .touch_screen
+                .is_none()
+        );
+        let existing = ResolvedConfiguration::bundled("xs20-330").unwrap();
+        assert_eq!(
+            panel_names_with_windows(&existing, &[valid])
+                .unwrap()
+                .touch_screen,
+            panel_names(&existing).unwrap().touch_screen
+        );
     }
 
     #[test]

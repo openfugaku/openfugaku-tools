@@ -1267,7 +1267,10 @@ pub(crate) fn open_from(
         .map(|options| -> Result<_, String> {
             Ok((
                 options,
-                fujimod_emulator_xp5_board::ladder_controls::panel_names(resolved)?,
+                fujimod_emulator_xp5_board::ladder_controls::panel_names_with_windows(
+                    resolved,
+                    &state.device,
+                )?,
             ))
         })
         .transpose()?;

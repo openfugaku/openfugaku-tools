@@ -2,6 +2,7 @@
 use fujimod_emulator_devices::parts::i2c::Registers;
 use fujimod_emulator_ip::socionext::i2c::{Controller, Options};
 use fujimod_emulator_parts_controls::hid_touch_panel::{self, HidTouchPanel};
+use fujimod_emulator_parts_controls::xm5_touch_panel::{self, Xm5TouchPanel};
 use fujimod_emulator_parts_io::i2c::{RetainedRegisters, Target, Targets};
 use fujimod_emulator_parts_io::{
     lsm6ds_i2c::Lsm6ds, power_controller::FuelGauge, tmd2772::Proximity,
@@ -39,6 +40,8 @@ enum Part {
     },
     /// Touch panel controller with HID over I2C framing and its interrupt line.
     HidTouchPanel(hid_touch_panel::Options),
+    /// Experimental X-M5 register-pointer touch target (manifest opt-in only).
+    Xm5TouchPanel(xm5_touch_panel::Options),
 }
 
 pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<Targets>, String> {
@@ -53,6 +56,7 @@ pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<T
         let line = match connection.part {
             Part::Tmd2772Proximity { interrupt } => interrupt,
             Part::HidTouchPanel(options) => Some(options.interrupt),
+            Part::Xm5TouchPanel(options) => Some(options.interrupt),
             _ => None,
         };
         if let Some(line) = line
@@ -63,7 +67,12 @@ pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<T
     }
     let panels = wiring.targets.iter();
     if panels
-        .filter(|connection| matches!(connection.part, Part::HidTouchPanel(_)))
+        .filter(|connection| {
+            matches!(
+                connection.part,
+                Part::HidTouchPanel(_) | Part::Xm5TouchPanel(_)
+            )
+        })
         .count()
         > 1
     {
@@ -79,6 +88,7 @@ pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<T
                     Part::HidTouchPanel(options) => {
                         Box::new(HidTouchPanel::new(options)?) as Box<dyn Registers>
                     }
+                    Part::Xm5TouchPanel(options) => Box::new(Xm5TouchPanel::new(options)),
                     Part::FuelGauge => Box::new(FuelGauge::new()),
                     Part::RetainedRegisters => Box::new(RetainedRegisters::default()),
                     Part::Tmd2772Proximity { interrupt: None } => Box::new(Proximity::default()),
@@ -106,6 +116,19 @@ mod tests {
 
     fn options(text: &str) -> toml::Table {
         toml::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn experimental_xm5_panel_is_opt_in_and_has_a_distinct_irq() {
+        use fujimod_emulator_devices::Device;
+        let wiring = "interrupt = 290\nbyte_ns = 25000\n[[targets]]\naddress = 0x20\npart = { kind = 'xm5-touch-panel', interrupt = 102 }";
+        let controller = build(0xff926000, 0x1000, &options(wiring)).unwrap();
+        assert!(controller.touch_panel().is_some());
+        assert!(build(0xff926000, 0x1000, &options(&wiring.replace("102", "290"))).is_err());
+        let duplicate = format!(
+            "{wiring}\n[[targets]]\naddress = 0x24\npart = {{ kind = 'hid-touch-panel', interrupt = 103, width = 960, height = 640, rotated = false }}"
+        );
+        assert!(build(0xff926000, 0x1000, &options(&duplicate)).is_err());
     }
 
     #[test]
