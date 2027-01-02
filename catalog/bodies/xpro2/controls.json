@@ -78,10 +78,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Slide the battery-chamber latch as shown and open the battery-chamber cover.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "battery_latch": {
       "name": "Battery latch",
@@ -91,10 +88,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "To remove the battery, press the battery latch to the side, and slide the battery out of the camera as shown.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "bright_frame_simulation_button": {
       "name": "Bright frame simulation display button",
@@ -130,10 +124,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Release the dial lock while rotating a locked dial.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
+      "mechanical": true
     },
     "diopter_adjustment_control": {
       "name": "Diopter adjustment control",
@@ -143,13 +134,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Adjust viewfinder focus.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps"
-        }
-      }
+      "mechanical": true
     },
     "disp_back_button": {
       "name": "DISP (display)/BACK button",
@@ -321,10 +306,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Press while rotating the lens to remove it.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
+      "mechanical": true
     },
     "menu_ok_button": {
       "name": "MENU/OK button",
