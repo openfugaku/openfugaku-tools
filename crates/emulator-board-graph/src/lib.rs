@@ -375,6 +375,7 @@ pub fn time_data_cache(
             fill_cycles: timing.fill_cycles,
             write_back_cycles: timing.write_back_cycles,
             preload_fills: timing.preload_fills,
+            maintenance_cycles: timing.maintenance_cycles,
         });
         timed += 1;
     }

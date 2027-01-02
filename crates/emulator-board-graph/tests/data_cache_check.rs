@@ -315,6 +315,72 @@ fn timing_charges_the_catalogs_fill_cycles_on_the_x70_graph() {
     assert!(plain_count - count <= 1, "{count} vs {plain_count}");
 }
 
+/// Lines the walk below cleans: eight times the cache.
+const WALK_LINES: u32 = 4096;
+
+/// Nanoseconds of virtual time a clean and invalidate by address of each of
+/// [`WALK_LINES`] consecutive lines takes a line, in a loop of four
+/// instructions, on the timed X70 graph.
+fn maintenance_ns_per_line() -> f64 {
+    let selection = ReferenceCatalog::bundled()
+        .unwrap()
+        .resolve("x70", "x70-110")
+        .unwrap();
+    let mut code = program(INSIDE, &[]);
+    // Replace the alias load and the halt with the walk.
+    code.truncate(code.len() - 3 * 4);
+    let setup = code.len() as u64 / 4;
+    let walk = [
+        mov(4, WALK_LINES >> 8, 12), // r4 = WALK_LINES
+        0xee07_1f3e,                 // mcr p15, 0, r1, c7, c14, 1
+        0xe281_1020,                 // add r1, r1, #32
+        0xe254_4001,                 // subs r4, r4, #1
+        0x1aff_fffb,                 // bne to the mcr
+        ADD_R5_1,
+        BACK_ONE,
+    ];
+    code.extend(walk.iter().flat_map(|word| word.to_le_bytes()));
+    let mut graph = graph();
+    time_data_cache(&mut graph, &selection).unwrap();
+    let mut board = board(graph);
+    board.write_memory(0, CODE, &code).unwrap();
+    let entries = u64::from(WALK_LINES) * 64;
+    board
+        .run_for_instructions(entries, entries as usize)
+        .unwrap();
+    let count = board
+        .read_register(0, fujimod_emulator_cpu::arm::CORE[5])
+        .unwrap();
+    let profile = board.data_cache_profiles().unwrap()[0].clone().unwrap();
+    assert_eq!(profile.maintenance, u64::from(WALK_LINES));
+    // What the counting loop, two instructions a count, did not get, less the
+    // setup. The fill of the one line the setup stores to is left in.
+    let walked = entries - 2 * count - setup - 1;
+    let instructions_per_second = f64::from(RATE.numerator) * 12e6;
+    walked as f64 / f64::from(WALK_LINES) / instructions_per_second * 1e9
+}
+
+/// Camera timings (X-E2S, EXR II, the camera's own 3 MHz timer): one core
+/// cleans and invalidates a still's rows by address, far more lines than the
+/// cache holds.
+/// - 9,888 x 3,264 bytes: 12 shots took 70.1 to 76.8 ms, median 73.2. The
+///   catalog's cost is set from these.
+/// - 9,888 x 1,808 bytes: 12 shots took 37.1 to 46.9 ms, median 41.6. These
+///   did not set it.
+///
+/// Before maintenance had a cost, the larger one took 14 ms here.
+#[test]
+fn cleaning_a_still_by_address_takes_the_cameras_time() {
+    let ns = maintenance_ns_per_line();
+    for (rows, shortest, longest) in [(3264.0, 70.1, 76.8), (1808.0, 37.1, 46.9)] {
+        let ms = 9888.0 * rows / 32.0 * ns / 1e6;
+        assert!(
+            (shortest..=longest).contains(&ms),
+            "{rows} rows take {ms:.1} ms, the camera {shortest} to {longest}"
+        );
+    }
+}
+
 #[test]
 fn timing_survives_the_graph_value_a_board_is_rebuilt_from() {
     let selection = ReferenceCatalog::bundled()

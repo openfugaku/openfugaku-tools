@@ -327,6 +327,7 @@ const TIMING: data_cache::Timing = data_cache::Timing {
     fill_cycles: 50,
     write_back_cycles: 20,
     preload_fills: 0,
+    maintenance_cycles: 0,
 };
 
 /// Sixteen loads of consecutive lines from `address`, then WFI, run in
@@ -388,6 +389,70 @@ fn a_run_never_passes_its_limit_and_a_wait_follows_the_stall() {
     // The stall the loads owe comes before the wait: later slices charge it,
     // and the wait executes once nothing is owed.
     assert_eq!(slices.iter().sum::<u64>(), untimed + 800, "{slices:?}");
+}
+
+const DCCIMVAC: u32 = 0xee07_1f3e; // mcr p15, 0, r1, c7, c14, 1
+const DCCIMVAC_NE: u32 = 0x1e07_1f3e;
+const CMP_R1_R1: u32 = 0xe151_0001;
+const THUMB_DCCIMVAC: u32 = 0x1f3e_ee07;
+
+/// Entries `code` takes on `cpu` with r1 = `address`, its WFI included.
+fn entries(cpu: &Core, address: u32, code: &[u32]) -> u64 {
+    execute(cpu, 0x1000, address, code).unwrap();
+    cpu.instruction_progress().unwrap()
+}
+
+#[test]
+fn maintenance_by_address_costs_its_cycles_on_every_line() {
+    let timing = data_cache::Timing {
+        maintenance_cycles: 17,
+        ..TIMING
+    };
+    let (core0, core1, _backing) = cluster_with(Vec::new(), Some(timing));
+    for (cpu, address) in [(&core0, 0x4000), (&core1, 0x6000)] {
+        let plain = entries(cpu, address, &[MOV_R0_R0]);
+        let maintained = |address, code: &[u32]| {
+            cpu.reset_data_cache_profile().unwrap();
+            let took = entries(cpu, address, code);
+            let profile = cpu.data_cache_profile().unwrap().unwrap();
+            (took - plain, profile.maintenance)
+        };
+        // A line the cache does not hold, by every operation.
+        for operation in [DCCMVAC, DCIMVAC, DCCIMVAC] {
+            assert_eq!(maintained(address, &[operation]), (17, 1));
+        }
+        // Through the uncached alias too: the instruction still executes.
+        assert_eq!(maintained(UNCACHED | address, &[DCCIMVAC]), (17, 1));
+        // A held line: filled (50) and cleaned, then dirty and written back
+        // (20).
+        assert_eq!(maintained(address, &[LDRB, DCCIMVAC]), (1 + 50 + 17, 1));
+        assert_eq!(
+            maintained(address, &[STRB, DCCIMVAC]),
+            (1 + 50 + 17 + 20, 1)
+        );
+        // Instructions whose condition fails maintain nothing.
+        assert_eq!(maintained(address, &[CMP_R1_R1, DCCIMVAC_NE]), (1, 0));
+        // By set and way: no cost of its own.
+        assert_eq!(maintained(address, &[DCCISW]), (0, 0));
+    }
+}
+
+#[test]
+fn thumb_maintenance_costs_the_same() {
+    let timing = data_cache::Timing {
+        maintenance_cycles: 17,
+        ..TIMING
+    };
+    let took = |timing| {
+        let (cpu, _, _backing) = cluster_with(Vec::new(), timing);
+        words(&cpu, 0x1000, &[THUMB_DCCIMVAC, 0x0000_bf30]); // ...; wfi
+        set(&cpu, arm::CORE[1], 0x4000);
+        set(&cpu, arm::CPSR, 0xf3);
+        let exit = run(&cpu, 0x1000, 100).unwrap();
+        assert!(matches!(exit, Exit::Hint(Hint::WaitForInterrupt)));
+        cpu.instruction_progress().unwrap()
+    };
+    assert_eq!(took(Some(timing)), took(None) + 17);
 }
 
 #[test]

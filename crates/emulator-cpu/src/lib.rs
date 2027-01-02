@@ -1200,8 +1200,11 @@ pub struct DataCacheProfile {
     /// Fills that preload (PLD) instructions started; `fills` includes them.
     #[serde(default)]
     pub preloads: u64,
-    /// Instruction entries the fills and write-backs cost: the waits that
-    /// preloads did not hide.
+    /// Cleans and invalidates by address, of held and absent lines alike.
+    #[serde(default)]
+    pub maintenance: u64,
+    /// Instruction entries the fills, write-backs and maintenance cost: the
+    /// waits that preloads did not hide.
     pub stall_entries: u64,
     /// Bytes of physical address space each granule covers.
     pub granule_bytes: u64,

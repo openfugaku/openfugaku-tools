@@ -35,7 +35,8 @@
           "timing": {
             "fill_cycles": 56,
             "write_back_cycles": 0,
-            "preload_fills": 2
+            "preload_fills": 2,
+            "maintenance_cycles": 17
           }
         }
       },
@@ -94,7 +95,8 @@
           "timing": {
             "fill_cycles": 56,
             "write_back_cycles": 0,
-            "preload_fills": 2
+            "preload_fills": 2,
+            "maintenance_cycles": 17
           }
         }
       },
