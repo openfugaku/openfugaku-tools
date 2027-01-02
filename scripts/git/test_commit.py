@@ -93,6 +93,44 @@ def test_the_message_comes_from_a_file(
     assert body.rstrip("\n") + "\n" == message.read_text()
 
 
+def test_each_message_option_adds_a_paragraph(repos: tuple[Path, Path]) -> None:
+    remote, checkout = repos
+    trailer = "Co-Authored-By: Someone <someone@example.com>"
+    (checkout / "a.txt").write_text("changed\n")
+    done = commit_command(
+        checkout, "-m", "Subject", "-m", "Body", "-m", trailer, "a.txt"
+    )
+    assert done.returncode == 0, done.stderr
+    body = run("git", "log", "-1", "--format=%B", "main", cwd=remote)
+    assert body.rstrip("\n") == f"Subject\n\nBody\n\n{trailer}"
+
+
+@pytest.mark.parametrize("option", ["-m", "-F"])
+def test_an_attribution_line_is_not_a_title(
+    repos: tuple[Path, Path], tmp_path: Path, option: str
+) -> None:
+    _, checkout = repos
+    before = run("git", "rev-parse", "HEAD", cwd=checkout)
+    (checkout / "a.txt").write_text("changed\n")
+    value = "Co-authored-by: Someone <someone@example.com>"
+    if option == "-F":
+        message = tmp_path / "message.txt"
+        message.write_text(f"\n{value}\n")
+        value = str(message)
+    refused = commit_command(checkout, option, value, "a.txt")
+    assert refused.returncode and "no title" in refused.stderr
+    assert run("git", "rev-parse", "HEAD", cwd=checkout) == before
+
+
+def test_a_title_may_look_like_a_trailer(repos: tuple[Path, Path]) -> None:
+    remote, checkout = repos
+    (checkout / "a.txt").write_text("changed\n")
+    done = commit_command(checkout, "-m", "Stand-by: dim the screen", "a.txt")
+    assert done.returncode == 0, done.stderr
+    subject = run("git", "log", "-1", "--format=%s", "main", cwd=remote)
+    assert subject == "Stand-by: dim the screen\n"
+
+
 def test_an_empty_or_missing_message_file_is_refused(
     repos: tuple[Path, Path], tmp_path: Path
 ) -> None:

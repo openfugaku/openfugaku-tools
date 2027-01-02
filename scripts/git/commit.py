@@ -3,6 +3,9 @@
     mise run commit -- -m "Describe the change" path/one path/two
     mise run commit -- -m "Describe the change" --patch my-hunks.diff [path ...]
 
+Each further ``-m`` adds a paragraph, as in ``git commit``. A message whose
+title is only an attribution line such as ``Co-Authored-By:`` is refused.
+
 Whole paths take their current working-tree content (additions, edits and
 deletions). ``--patch`` applies a diff, relative to HEAD, holding only your
 hunks in files that also contain other work; a path that names a patched file
@@ -28,6 +31,7 @@ on the new head and retried. Files on disk are never changed by committing.
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -44,10 +48,12 @@ PROTECTED = ("main",)
 # Commits that add this many files, or logs and movies, are usually build or test output.
 BULK_FILES = 500
 UNWANTED_SUFFIXES = (".log", ".mov", ".mp4", ".m4v", ".mkv", ".avi")
+# A trailer such as "Co-Authored-By: Name <address>" in place of a title.
+ATTRIBUTION = re.compile(r"[a-z]+(-[a-z]+)*-by:.*<\S+@\S+>", re.IGNORECASE)
 
 
 class Arguments(argparse.Namespace):
-    message: str | None
+    message: list[str] | None
     patch: Path | None
     repo: Path
     ignored: bool
@@ -224,7 +230,12 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     text = parser.add_mutually_exclusive_group(required=True)
-    text.add_argument("-m", "--message")
+    text.add_argument(
+        "-m",
+        "--message",
+        action="append",
+        help="the commit message; each further -m adds a paragraph",
+    )
     text.add_argument(
         "-F",
         "--file",
@@ -270,7 +281,7 @@ def main() -> None:
     if not args.paths and not args.patch and not args.untrack:
         parser.error("name the paths to commit, give --patch or --untrack")
     if args.message_file is None:
-        message = args.message or ""
+        message = "\n\n".join(part.strip("\n") for part in args.message or [])
     else:
         try:
             message = args.message_file.read_text()
@@ -278,6 +289,11 @@ def main() -> None:
             parser.error(f"cannot read the message file: {error}")
     if not message.strip():
         parser.error("the commit message is empty")
+    if ATTRIBUTION.match(message.lstrip()):
+        parser.error(
+            "the commit message has no title, only an attribution line; "
+            "start it with what the commit changes"
+        )
     message = message if message.endswith("\n") else message + "\n"
     patch = args.patch.resolve() if args.patch else None
     try:
