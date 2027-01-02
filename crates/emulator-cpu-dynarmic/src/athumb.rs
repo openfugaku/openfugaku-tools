@@ -4,7 +4,11 @@
 //! board-owned coprocessor reads, exclusives against the cluster monitor,
 //! the VFP access check) through each operation's ARM encoding.
 use super::{Core, ExecutionError, ffi, status::ReturnState};
-use fujimod_emulator_cpu::{Model, arm::thumb, armv7a};
+use fujimod_emulator_cpu::{
+    Model,
+    arm::{self, thumb},
+    armv7a,
+};
 
 /// ITSTATE bits of the CPSR.
 pub(super) const IT: u32 = 0x0600_fc00;
@@ -457,6 +461,19 @@ impl Core {
                     return Ok(Step::Retired { boundary: true });
                 }
                 if armv7a::is_vfp_instruction(word) && !self.vfp_accessible() {
+                    // An R-profile core takes the undefined exception here, as
+                    // in ARM state: LR_und is this instruction plus 2, and the
+                    // saved status keeps T and the IT state.
+                    if self.shared.rprofile.is_some() && armv7a::enter_disabled_vfp(self)? {
+                        self.shared.clear_reservation()?;
+                        let mut entries = self.exception_entries.get();
+                        entries.undefined += 1;
+                        self.exception_entries.set(entries);
+                        self.last_progress.set(self.last_progress.get() + 1);
+                        self.shared
+                            .notify_exception(arm::Exception::UndefinedInstruction);
+                        return Ok(Step::Aborted);
+                    }
                     // Entered, as in ARM state.
                     self.last_progress.set(self.last_progress.get() + 1);
                     return Err(ExecutionError::InvalidInstruction(format!(
