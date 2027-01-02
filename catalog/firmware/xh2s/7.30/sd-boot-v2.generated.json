@@ -1,0 +1,105 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "xh2s-730-sd-boot-v2",
+  "firmware_id": "xh2s-730",
+  "update_sha256": "87c566c1ff6343e4c7463a4ef968183f41d1f24cc63d610433d3a387b13f731b",
+  "update_offset": 628,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 1553159280
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 73728,
+    "load_address": 4286578688,
+    "crc32": 1169621200
+  },
+  "initializer_call": {
+    "address": 4286578804,
+    "word": 2483027995
+  },
+  "reset_stage": {
+    "flash_offset": 163840,
+    "size": 77824,
+    "load_address": 0,
+    "crc32": 3178367668
+  },
+  "section4_load": {
+    "decode": 11884,
+    "call_site": 9940,
+    "call_word": 2483028454,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 21106688,
+    "size": 12017664,
+    "flash_offset": 3145728,
+    "flash_size": 5505024
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 262144,
+      "size": 123712
+    },
+    {
+      "id": "0 bss",
+      "address": 385856,
+      "size": 4586688
+    },
+    {
+      "id": "1",
+      "address": 5767168,
+      "size": 7307744
+    },
+    {
+      "id": "2",
+      "address": 15335424,
+      "size": 691251
+    },
+    {
+      "id": "4",
+      "address": 21106688,
+      "size": 12017664
+    },
+    {
+      "id": "4 bss",
+      "address": 33124352,
+      "size": 13840384
+    },
+    {
+      "id": "5",
+      "address": 46964736,
+      "size": 14843904
+    },
+    {
+      "id": "5 bss",
+      "address": 61808640,
+      "size": 22040576
+    },
+    {
+      "id": "6 bss",
+      "address": 61808640,
+      "size": 22040576
+    },
+    {
+      "id": "3 bss",
+      "address": 142336,
+      "size": 92132
+    },
+    {
+      "id": "overlays",
+      "address": 83849216,
+      "size": 14823424
+    }
+  ],
+  "resident_region": {
+    "address": 19267584,
+    "size": 147456
+  }
+}
