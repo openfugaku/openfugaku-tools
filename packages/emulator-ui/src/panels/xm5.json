@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "body": "xm5",
+  "layout": [
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        {
+          "kind": "control",
+          "id": "film_simulation_dial",
+          "variant": "dial",
+          "caption": "FILM"
+        },
+        {
+          "kind": "control",
+          "id": "mode_dial",
+          "variant": "dial",
+          "caption": "MODE"
+        },
+        {
+          "kind": "control",
+          "id": "shutter_button",
+          "variant": "shutter",
+          "caption": "SHUTTER"
+        },
+        {
+          "kind": "control",
+          "id": "movie_recording_button",
+          "variant": "record"
+        },
+        {
+          "kind": "control",
+          "id": "front_command_dial",
+          "variant": "ticks",
+          "caption": "FRONT DIAL"
+        },
+        {
+          "kind": "control",
+          "id": "aperture_ring",
+          "variant": "dial",
+          "caption": "APERTURE"
+        }
+      ]
+    },
+    {
+      "kind": "divider"
+    },
+    {
+      "kind": "grid",
+      "className": "back",
+      "children": [
+        {
+          "kind": "column",
+          "className": "c1",
+          "children": [
+            {
+              "kind": "grid",
+              "className": "side-keys",
+              "children": [
+                {
+                  "kind": "control",
+                  "id": "ael_afl_button",
+                  "variant": "key",
+                  "face": ["AEL", "AFL"]
+                },
+                {
+                  "kind": "control",
+                  "id": "quick_menu_button",
+                  "variant": "key",
+                  "face": ["Q"]
+                },
+                {
+                  "kind": "control",
+                  "id": "drive_delete_button",
+                  "variant": "key",
+                  "face": ["DRIVE", "DELETE"]
+                },
+                {
+                  "kind": "control",
+                  "id": "playback_button",
+                  "variant": "key",
+                  "icon": "playback"
+                },
+                {
+                  "kind": "control",
+                  "id": "disp_back_bluetooth_button",
+                  "variant": "key",
+                  "face": ["DISP", "BACK"]
+                },
+                {
+                  "kind": "control",
+                  "id": "front_command_dial.press",
+                  "variant": "key",
+                  "caption": "FRONT DIAL",
+                  "face": ["PUSH"]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "className": "c2 clusters",
+          "children": [
+            {
+              "kind": "control",
+              "id": "rear_command_dial",
+              "variant": "ticks",
+              "caption": "REAR DIAL"
+            },
+            {
+              "kind": "dpad",
+              "id": "focus_stick",
+              "caption": "FOCUS",
+              "bindings": {
+                "up": "focus_stick.up",
+                "down": "focus_stick.down",
+                "left": "focus_stick.left",
+                "right": "focus_stick.right",
+                "center": "focus_stick"
+              }
+            },
+            {
+              "kind": "control",
+              "id": "menu_ok_button",
+              "variant": "key",
+              "face": ["MENU", "OK"]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "combos": []
+}

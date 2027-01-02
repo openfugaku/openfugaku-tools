@@ -59,7 +59,9 @@ export function groupInputs(
       right = members.get('right');
     const behavior = controls.controls[prefix]?.behavior;
     if (behavior?.kind === 'pad' && up && down && left && right) {
-      const center = members.get('press');
+      const center =
+        members.get('press') ??
+        inputs.find((input) => input.id === prefix && input.kind === 'button');
       groups.set(prefix, { kind: 'pad', id: prefix, up, down, left, right, center });
       for (const input of [up, down, left, right, center]) if (input) grouped.add(input.id);
       continue;

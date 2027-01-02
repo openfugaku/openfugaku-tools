@@ -13,6 +13,9 @@ import xt30iiControls from '../../../catalog/bodies/xt30ii/controls.json';
 import xt30iiPanel from '@fujimod/emulator-ui/panels/xt30ii.json';
 import x70Panel from '@fujimod/emulator-ui/panels/x70.json';
 import { nativePanel } from './panel';
+import { xm5Inputs } from '../../../packages/emulator-ui/src/ui/fixtures/xm5-inputs';
+import xm5Controls from '../../../catalog/bodies/xm5/controls.json';
+import xm5Panel from '@fujimod/emulator-ui/panels/xm5.json';
 
 const inputs = (catalog as Record<string, ControlInput[]>)['x70-110'];
 const physical = controls as unknown as PhysicalControls;
@@ -54,4 +57,15 @@ test('the X-S20 panel keeps controls the session has yet to wire', () => {
 test('the X-T30 II panel keeps controls the session has yet to wire', () => {
   const panel = nativePanel('xt30ii', [], xt30iiControls as PhysicalControls);
   expect(panel.layout).toEqual(xt30iiPanel.layout);
+});
+
+test('X-M5 uses its hand-arranged panel with the modeled session input inventory', () => {
+  expect(nativePanel('xm5', xm5Inputs, xm5Controls as PhysicalControls)).toEqual(xm5Panel);
+});
+
+test('X-M5 falls back if the mounted lens does not expose its aperture ring', () => {
+  const inputs = xm5Inputs.filter((input) => input.id !== 'aperture_ring');
+  const result = nativePanel('xm5', inputs, xm5Controls as PhysicalControls);
+  expect(result.body).toBe('xm5');
+  expect(result.layout).not.toEqual(xm5Panel.layout);
 });
