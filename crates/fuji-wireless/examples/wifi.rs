@@ -19,7 +19,7 @@ const HELP: &str = "wifi CAMERA_IPV4 LOCAL_IPV4 CLIENT_NAME COMMAND
   download HANDLE EXPECTED_FILENAME DIRECTORY MAX_BYTES
   receive DIRECTORY
   frame legacy|gallery|xapp FILE
-  capture legacy|gallery PREVIEW_FILE";
+  capture legacy|gallery|xapp PREVIEW_FILE";
 const ACCESS: Access = Access {
     polls: 100,
     interval: Duration::from_millis(100),
@@ -191,7 +191,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Task<'a>> {
             let entry = match *mode {
                 "legacy" => Entry::LegacyDirect,
                 "gallery" => Entry::LegacyGallery,
-                "xapp" if !capture => Entry::XApp,
+                "xapp" => Entry::XApp,
                 _ => return Err(invalid(HELP)),
             };
             Task::Remote {
@@ -256,10 +256,17 @@ async fn run(link: &mut Direct, task: Task<'_>) -> Result<()> {
                 .await?;
             let remote = session.remote().ok_or_else(|| invalid("no live view"))?;
             let bytes = if capture {
-                remote
-                    .shooting
-                    .capture_photo(&mut remote.streams.events, MAX_IMAGE, TIME, pending())
-                    .await?
+                let streams = remote.streams;
+                let photo =
+                    remote
+                        .shooting
+                        .capture_photo(&mut streams.events, MAX_IMAGE, TIME, pending());
+                // Unread video stalls the command channel on an X-T5.
+                let drain = async {
+                    while streams.video.next_frame().await.is_ok() {}
+                    pending().await
+                };
+                futures_lite::future::or(photo, drain).await?
             } else {
                 remote.streams.frame(TIME, pending()).await?.payload
             };
@@ -390,7 +397,6 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn validates_modes_and_bounds_before_connecting() {
     for args in [
-        vec!["capture", "xapp", "file"],
         vec!["newest", "0"],
         vec!["list", "1", "101"],
         vec!["list-dates", "20260229-********", "0", "10"],
@@ -426,6 +432,9 @@ fn never_overwrites_a_preview_even_after_setup() {
     assert!(output.save(b"image").is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"existing");
     assert!(parse(&["capture", "legacy", file]).is_err());
+    let path = dir.path().join("xapp.jpg");
+    let task = parse(&["capture", "xapp", path.to_str().unwrap()]).unwrap();
+    assert_eq!(task.purpose(), Purpose::Remote);
 }
 
 #[test]

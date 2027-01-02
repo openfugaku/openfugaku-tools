@@ -253,6 +253,23 @@ impl FocusGrid {
         Ok(())
     }
 }
+/// Half press without a focus point, as XApp still capture uses it. Release it
+/// with [`unlock_focus`].
+pub async fn lock_focus<T: Transport>(s: &mut Session<T>) -> Result<()> {
+    s.call(0x9026, &[], None).await?;
+    Ok(())
+}
+/// Who controls an XApp session. An X-T5 accepts the shutter under camera
+/// priority but takes no picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum Priority {
+    Camera = 1,
+    Host = 2,
+}
+pub async fn set_priority<T: Transport>(s: &mut Session<T>, priority: Priority) -> Result<()> {
+    set(s, 0xd207, &(priority as u16).to_le_bytes()).await
+}
 pub async fn unlock_focus<T: Transport>(s: &mut Session<T>) -> Result<()> {
     s.call(0x9027, &[], None).await?;
     Ok(())

@@ -14,12 +14,21 @@ const LIMIT: Duration = Duration::from_secs(1);
 struct Script {
     changes: VecDeque<Vec<u8>>,
     refuse_movie_stop: bool,
+    refuse_half_press: bool,
     preview: Vec<u8>,
     replies: VecDeque<Container<Vec<u8>>>,
     commands: Vec<(u16, u32, Vec<u8>)>,
+    /// Values written to D207.
+    priorities: Vec<u16>,
 }
 impl Transport for Script {
     async fn send(&mut self, c: Container<&[u8]>) -> fujimod_ptp::Result<()> {
+        if c.kind == ContainerKind::Data
+            && self.commands.last().unwrap().2 == 0xd207u32.to_le_bytes()
+        {
+            self.priorities
+                .push(u16::from_le_bytes(c.payload.try_into().unwrap()));
+        }
         if c.kind == ContainerKind::Command {
             self.commands
                 .push((c.code, c.transaction, c.payload.to_vec()));
@@ -44,7 +53,9 @@ impl Transport for Script {
             }
             self.replies.push_back(Container {
                 kind: ContainerKind::Response,
-                code: if c.code == 0x9021 && self.refuse_movie_stop {
+                code: if (c.code == 0x9021 && self.refuse_movie_stop)
+                    || ([0x9026, 0x9027].contains(&c.code) && self.refuse_half_press)
+                {
                     0x2019
                 } else {
                     0x2001
@@ -399,14 +410,84 @@ fn unrelated_notifications_are_bounded_preserved_and_never_complete_capture() {
         );
     });
 }
+async fn xapp(refuse_half_press: bool) -> Shooting<Script> {
+    let script = Script {
+        preview: vec![1, 2, 3],
+        refuse_half_press,
+        ..Default::default()
+    };
+    let mut owner = Shooting::new(Session::attached(script, 1), Entry::XApp);
+    owner
+        .start(&mut Sockets::default(), 1024, LIMIT, pending())
+        .await
+        .unwrap();
+    owner
+}
+/// Command codes sent after the setup of [`xapp`].
+fn after_setup(script: &Script) -> Vec<u16> {
+    let start = script.commands.iter().position(|c| c.0 == 0x101c).unwrap();
+    // The first D212 poll still belongs to setup.
+    script.commands[start + 2..].iter().map(|c| c.0).collect()
+}
 #[test]
-fn xapp_capture_is_rejected_without_exposure() {
+fn xapp_takes_priority_half_presses_and_returns_both() {
     block_on(async {
-        let mut owner = Shooting::new(Session::attached(Script::default(), 1), Entry::XApp);
-        owner
-            .start(&mut Sockets::default(), 1024, LIMIT, pending())
-            .await
-            .unwrap();
+        // An X-T5 stamped C004 with the shutter or with the half-press release
+        // that follows it, and C001 with the release.
+        for added in [0, 1] {
+            let mut owner = xapp(false).await;
+            // Open capture, D212 poll, priority, half press, shutter.
+            let id = owner.capture().unwrap().transaction() + 4;
+            let mut wire = notification(0xc004, id + added, 0);
+            wire.extend(notification(0xc001, id + 1, 3));
+            wire.extend(notification(0x400d, id + 2, 0));
+            let mut events = EventStream::new(Cursor::new(wire));
+            assert_eq!(
+                owner
+                    .capture_photo(&mut events, 10, LIMIT, pending())
+                    .await
+                    .unwrap(),
+                [1, 2, 3]
+            );
+            assert!(!owner.capture_pending());
+            owner.stop(LIMIT, pending()).await.unwrap();
+            let script = owner.into_session().into_inner();
+            assert_eq!(
+                after_setup(&script),
+                [0x1016, 0x9026, 0x100e, 0x9027, 0x9022, 0x1018, 0x1016]
+            );
+            assert_eq!(script.priorities, [2, 1]);
+            let half_press = script.commands.iter().find(|c| c.0 == 0x9026).unwrap();
+            assert!(half_press.2.is_empty());
+        }
+    });
+}
+#[test]
+fn xapp_canceled_before_the_shutter_takes_no_photo_and_stop_settles() {
+    block_on(async {
+        let mut owner = xapp(false).await;
+        let mut events = EventStream::new(Cursor::new(vec![]));
+        let soon = async {
+            futures_timer::Delay::new(Duration::from_millis(20)).await;
+        };
+        assert!(matches!(
+            owner.capture_photo(&mut events, 10, LIMIT, soon).await,
+            Err(Error::Canceled)
+        ));
+        assert!(!owner.capture_pending());
+        owner.stop(LIMIT, pending()).await.unwrap();
+        let script = owner.into_session().into_inner();
+        assert_eq!(
+            after_setup(&script),
+            [0x1016, 0x9026, 0x9027, 0x1018, 0x1016]
+        );
+        assert_eq!(script.priorities, [2, 1]);
+    });
+}
+#[test]
+fn xapp_refused_half_press_takes_no_photo_and_still_ends_live_view() {
+    block_on(async {
+        let mut owner = xapp(true).await;
         let mut events = EventStream::new(Cursor::new(vec![]));
         assert!(
             owner
@@ -415,13 +496,23 @@ fn xapp_capture_is_rejected_without_exposure() {
                 .is_err()
         );
         assert!(!owner.capture_pending());
-        assert!(
-            !owner
-                .into_session()
-                .into_inner()
-                .commands
-                .iter()
-                .any(|c| c.0 == 0x100e)
+        assert!(owner.stop(LIMIT, pending()).await.is_err());
+        assert!(owner.capture().is_none());
+        let script = owner.into_session().into_inner();
+        assert_eq!(
+            after_setup(&script),
+            [0x1016, 0x9026, 0x9027, 0x1018, 0x1016]
         );
+        assert_eq!(script.priorities, [2, 1]);
+    });
+}
+#[test]
+fn xapp_session_without_a_photo_never_touches_priority() {
+    block_on(async {
+        let mut owner = xapp(false).await;
+        owner.stop(LIMIT, pending()).await.unwrap();
+        let script = owner.into_session().into_inner();
+        assert_eq!(after_setup(&script), [0x1018]);
+        assert!(script.priorities.is_empty());
     });
 }

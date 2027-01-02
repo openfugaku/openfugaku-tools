@@ -79,11 +79,14 @@ impl<S: AsyncRead + Unpin> Streams<S> {
 #[derive(Clone, Copy)]
 enum Still {
     Idle,
-    AwaitingPreview(u32),
+    AwaitingPreview([u32; 2]),
     // Set before polling either wire operation. Dropping the future leaves
     // the operation ambiguous, so neither phase may be replayed.
     Uncertain,
 }
+
+/// Time for autofocus between half press and shutter on XApp.
+const XAPP_FOCUS: Duration = Duration::from_millis(400);
 
 /// Owns the command session and termination token, including failed setup.
 /// Call `stop` even after a stream failure, then drop the independent Streams.
@@ -96,6 +99,9 @@ pub struct Shooting<T> {
     attempted: bool,
     ready: bool,
     still: Still,
+    // Set before the command that creates each obligation; `stop` settles them.
+    half_pressed: bool,
+    host_priority: bool,
     photo_notifications: Vec<remote::Notification>,
 }
 impl<T: Transport> Shooting<T> {
@@ -108,6 +114,8 @@ impl<T: Transport> Shooting<T> {
             attempted: false,
             ready: false,
             still: Still::Idle,
+            half_pressed: false,
+            host_priority: false,
             photo_notifications: Vec::new(),
         }
     }
@@ -217,14 +225,14 @@ impl<T: Transport> Shooting<T> {
         )
         .await
     }
-    /// Legacy still request. Success acknowledges the request, not exposure
+    /// Still request. Success acknowledges the request, not exposure
     /// completion. Call finish_photo on this owner with the original event stream.
     pub async fn shutter(
         &mut self,
         timeout: Duration,
         canceled: impl Future<Output = ()>,
     ) -> Result<()> {
-        self.require_legacy()?;
+        self.require_ready()?;
         if self.capture_pending()
             || self.recording.is_some()
             || !self.photo_notifications.is_empty()
@@ -236,10 +244,34 @@ impl<T: Transport> Shooting<T> {
         bounded(timeout, canceled, self.request_still()).await
     }
     async fn request_still(&mut self) -> Result<()> {
+        if self.entry == Entry::XApp {
+            self.host_priority = true;
+            remote::set_priority(&mut self.session, remote::Priority::Host).await?;
+            self.half_pressed = true;
+            remote::lock_focus(&mut self.session).await?;
+            futures_timer::Delay::new(XAPP_FOCUS).await;
+        }
         let id = self.session.next_transaction();
         self.still = Still::Uncertain;
-        remote::shutter(&mut self.session).await?;
-        self.still = Still::AwaitingPreview(id);
+        let requested = remote::shutter(&mut self.session).await;
+        // XApp events carry the transaction of the latest command, which can be
+        // the release instead of the shutter.
+        let latest = if self.half_pressed {
+            self.session.next_transaction()
+        } else {
+            id
+        };
+        let released = self.release_half_press().await;
+        requested?;
+        released?;
+        self.still = Still::AwaitingPreview([id, latest]);
+        Ok(())
+    }
+    async fn release_half_press(&mut self) -> Result<()> {
+        if self.half_pressed {
+            remote::unlock_focus(&mut self.session).await?;
+            self.half_pressed = false;
+        }
         Ok(())
     }
     /// Whether an exposure was requested without completing its preview handshake.
@@ -251,7 +283,9 @@ impl<T: Transport> Shooting<T> {
     pub fn take_capture_notifications(&mut self) -> Vec<remote::Notification> {
         std::mem::take(&mut self.photo_notifications)
     }
-    /// Complete the legacy C004 -> C001 -> preview -> 400D handshake once.
+    /// Complete the C004 -> C001 -> preview -> 400D handshake once. On XApp the
+    /// request also takes host priority and half-presses first; keep reading
+    /// video meanwhile, because an unread socket stalls the command channel.
     /// An ambiguous failure latches capture_pending until this owner is dropped;
     /// it never resends the shutter. The deadline covers the entire operation.
     pub async fn capture_photo<S: AsyncRead + Unpin>(
@@ -264,7 +298,7 @@ impl<T: Transport> Shooting<T> {
     where
         T: fujimod_ptp::StreamingTransport,
     {
-        self.require_legacy()?;
+        self.require_ready()?;
         if self.capture_pending()
             || self.recording.is_some()
             || max_preview == 0
@@ -293,7 +327,7 @@ impl<T: Transport> Shooting<T> {
     where
         T: fujimod_ptp::StreamingTransport,
     {
-        self.require_legacy()?;
+        self.require_ready()?;
         bounded(timeout, canceled, self.receive_preview(events, max_preview)).await
     }
 
@@ -305,7 +339,7 @@ impl<T: Transport> Shooting<T> {
     where
         T: fujimod_ptp::StreamingTransport,
     {
-        let Still::AwaitingPreview(capture_id) = self.still else {
+        let Still::AwaitingPreview(capture_ids) = self.still else {
             return Err(Error::Protocol(
                 "no acknowledged shutter awaiting a preview".into(),
             ));
@@ -314,8 +348,8 @@ impl<T: Transport> Shooting<T> {
             return Err(Error::Protocol("missing capture preview limit".into()));
         }
         self.still = Still::Uncertain;
-        self.wait_photo_event(events, 0xc004, capture_id).await?;
-        let available = self.wait_photo_event(events, 0xc001, capture_id).await?;
+        self.wait_photo_event(events, 0xc004, &capture_ids).await?;
+        let available = self.wait_photo_event(events, 0xc001, &capture_ids).await?;
         let size = available.event.params[1] as usize;
         if size == 0 || size > max_preview {
             return Err(Error::Protocol(
@@ -327,7 +361,7 @@ impl<T: Transport> Shooting<T> {
         if preview.len() != size {
             return Err(Error::Protocol("capture preview size mismatch".into()));
         }
-        self.wait_photo_event(events, 0x400d, preview_id).await?;
+        self.wait_photo_event(events, 0x400d, &[preview_id]).await?;
         self.still = Still::Idle;
         Ok(preview)
     }
@@ -335,7 +369,7 @@ impl<T: Transport> Shooting<T> {
         &mut self,
         events: &mut remote::EventStream<S>,
         code: u16,
-        transaction: u32,
+        transactions: &[u32],
     ) -> Result<remote::Notification> {
         loop {
             if self.photo_notifications.len() >= 64 {
@@ -343,7 +377,7 @@ impl<T: Transport> Shooting<T> {
             }
             let notification = events.next_notification().await?;
             self.photo_notifications.push(notification.clone());
-            if notification.event.transaction != transaction {
+            if !transactions.contains(&notification.event.transaction) {
                 continue;
             }
             if notification.event.code == code {
@@ -445,11 +479,17 @@ impl<T: Transport> Shooting<T> {
         self.ready = false;
         bounded(timeout, canceled, async {
             self.finish_movie().await?;
+            // A refused release must not leave live view running.
+            let released = self.release_half_press().await;
             if let Some(capture) = &self.capture {
                 remote::stop(&mut self.session, capture).await?;
                 self.capture = None;
             }
-            Ok(())
+            if self.host_priority {
+                remote::set_priority(&mut self.session, remote::Priority::Camera).await?;
+                self.host_priority = false;
+            }
+            released
         })
         .await
     }

@@ -41,9 +41,9 @@ on XApp sessions before any I/O.
 `property` retrieves the current standard descriptor; `set` retrieves it again,
 validates type, writability and allowed values, writes and reads back the accepted
 value. Bulk descriptor bytes remain available through `capture`; an unfamiliar
-bulk layout does not prevent live view. The legacy `shutter` method acknowledges
-the request only. Use `capture_photo` for the documented legacy event/preview handshake. XApp legacy shutter commands are rejected because
-the cited sources do not establish that operation for XApp.
+bulk layout does not prevent live view. The `shutter` method acknowledges
+the request only. Use `capture_photo` for the documented event/preview
+handshake. XApp uses the same calls with [extra steps](#xapp-still-capture).
 
 A setup failure after open capture retains its termination token. Always attempt
 bounded `stop`, then recover command ownership with `into_session`; close that
@@ -84,7 +84,7 @@ implement `StreamingTransport`. The bounded download rejects an oversized data
 header before allocating payload storage.
 Completion is matched to the preview request transaction. The first two events
 are matched to the exposure transaction. Out-of-order matching capture events
-fail closed. XApp entry rejects this workflow before I/O.
+fail closed.
 
 The entire operation has one deadline and cancellation future. After an exposure
 request begins, any failure leaves `capture_pending()` true and blocks another
@@ -112,6 +112,25 @@ the opaque word. `EventStream::next_notification` validates this layout.
 fields. Shorter PTP event containers remain supported. Failed,
 truncated or canceled reads poison the reader and require reconnecting.
 
+## XApp still capture
+
+With `Entry::XApp`, `shutter` and `capture_photo` send, in order:
+
+1. `D207` = 2, host priority. Under camera priority an X-T5 accepts the shutter
+   and takes no picture.
+2. `0x9026` without parameters, a half press, then 400 ms for autofocus.
+3. `0x100E(0,0)`, then `0x9027` to release the half press.
+
+The preview handshake is the legacy one, except for the transaction in `C004` and
+`C001`. An X-T5 stamps them with the latest command. That was `0x9027` for `C001` and
+either `0x9027` or `0x100E` for `C004`, so both transactions are accepted. `0x9022` takes no parameters: with one,
+the X-T5 answers OK and returns no data. `stop` releases a half press left by a
+canceled request, ends live view and sets `D207` back to 1. A session that takes
+no photo never writes `D207`.
+
+**Keep reading the video socket during a capture.** On an X-T5 an unread event or
+video socket stalls the command channel. `examples/wifi.rs` shows both at once.
+
 ### Protocol sources
 
 - [malc0mn/ptp-ip packets_fuji.go, pinned 992d64b](https://github.com/malc0mn/ptp-ip/blob/992d64b242028a5370c879514ea9623943652195/ip/packets_fuji.go#L374-L428)
@@ -125,6 +144,9 @@ truncated or canceled reads poison the reader and require reconnecting.
   [The maintainer's observation](https://github.com/hkr/fuji-cam-wifi-tool/issues/8#issuecomment-306177321)
   explains why waiting for CaptureComplete before fetching the preview stalls.
 
-The sources cover legacy Camera Remote. XApp still capture remains unverified.
+- XApp still capture: [measurements on an X-T5 4.31](https://github.com/openfugaku/openfugaku-tools/issues/1947),
+  taken with a separate client, then `examples/wifi.rs` on the same camera.
+
+The other sources cover legacy Camera Remote.
 Tests use synthetic frames and include a loopback session with separate
 command, event and video sockets.
