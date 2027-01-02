@@ -20,6 +20,7 @@ pub mod i2c;
 pub mod imaging;
 pub mod jpeg;
 pub mod lz;
+pub mod prores;
 pub mod renderer;
 pub mod sd;
 pub mod serial;
@@ -682,6 +683,7 @@ fn register_with_resources(
         "jpeg-encoder" => jpeg::register(bus, window)?,
         "jpeg-decoder" => jpeg::register_decoder(bus, window)?,
         "xp5-codec" => codec::register(bus, window)?,
+        "xp5-prores" => prores::register(bus, window)?,
         "panel-spi" => {
             if window.base != 0xff919000 || window.size != 0x1000 {
                 return Err("invalid SPI9 panel window".into());

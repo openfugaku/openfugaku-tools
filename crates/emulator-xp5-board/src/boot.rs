@@ -795,7 +795,7 @@ pub fn windows_from_blocks(
                     | "imaging-resz" => "delay_us",
                     "imaging-rifp-io" => "queue_completion_us",
                     "imaging-buffer" => "completion_us",
-                    "xp5-codec" => "run_ticks",
+                    "xp5-codec" | "xp5-prores" => "run_ticks",
                     _ => {
                         return Err(format!(
                             "block {}: {kind} takes no completion latency",
@@ -2314,6 +2314,15 @@ fn block_window(
             );
             "xp5-codec"
         }
+        BlockDevice::ProresEncoder { .. } => {
+            options.insert(
+                "irq".into(),
+                integer(u64::from(irq("irq").ok_or_else(|| {
+                    format!("block {} declares no interrupt", block.id)
+                })?)),
+            );
+            "xp5-prores"
+        }
         BlockDevice::ImagingBuffer { .. } => "imaging-buffer",
         BlockDevice::Xp5ImagingStatistics { .. } => {
             // Statistics banks in RAM the run declares are that RAM: the device writes them
@@ -3482,6 +3491,92 @@ mod domain_selection_tests {
         crate::board::register_all(&mut graph, windows, &mut resources, &mut unknown).unwrap();
         assign_window_domains(&mut graph, windows).unwrap();
         graph
+    }
+
+    fn stopped_board(windows: &[DeviceWindow]) -> fujimod_emulator::board::Board {
+        use fujimod_emulator::board::{factory, memory::BusMapping};
+        const DRAM: u64 = 0x10000;
+        factory::Graph {
+            processors: vec![factory::Processor {
+                cpu_backend: Default::default(),
+                model: fujimod_emulator_cpu::Model::ArmV8A,
+                registers: vec![],
+                released: true,
+                parked_until_sgi: false,
+                mprofile: None,
+                rprofile: None,
+            }],
+            ram: vec![factory::Ram {
+                base: DRAM,
+                size: 0x4000,
+            }],
+            dma_mappings: vec![BusMapping::ram(DRAM, 0x4000)],
+            decoders: vec![],
+            mappings: vec![factory::MemoryMap {
+                core: 0,
+                address: DRAM,
+                physical: DRAM,
+                size: 0x4000,
+                permissions: 5,
+            }],
+            peripherals: vec![],
+            instructions_per_tick: fujimod_emulator_cpu::timeline::Ratio::new(1, 1).unwrap(),
+        }
+        .build(
+            factory::Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            Bus::from_graph_one_bus(Mode::Strict, graph(windows)).unwrap(),
+            None,
+        )
+        .unwrap()
+    }
+
+    /// The ProRes page is declared for every XP5 body. On the X-M5, whose driver is
+    /// not traced, this covers the configuration and its checkpoints only.
+    #[test]
+    fn xm5_checkpoints_hold_the_prores_page_and_refuse_a_graph_without_it() {
+        use crate::board::prores;
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let mut with = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+        let Some(fujimod_catalog_configuration::RunScene::Xp5(scene)) =
+            resolved.configuration.scene.as_ref()
+        else {
+            panic!("an XP5 scene");
+        };
+        super::apply_run_scene(&resolved, &mut with, scene, 1_000_000_000).unwrap();
+        // These need the flash image, card media and displays of a real start.
+        with.retain(|window| {
+            !["flash-storage", "sdhci", "display"]
+                .iter()
+                .any(|kind| window.kind.starts_with(kind))
+        });
+        let (page, without): (Vec<_>, Vec<_>) = with
+            .iter()
+            .cloned()
+            .partition(|window| window.kind == "xp5-prores");
+        let [page] = page.as_slice() else {
+            panic!("one ProRes page");
+        };
+        assert_eq!((page.base, page.size), (prores::BASE, prores::SIZE));
+        assert_eq!(page.options["irq"].as_integer(), Some(211));
+        assert!(without.iter().all(|window| {
+            window.base + window.size <= page.base || page.base + page.size <= window.base
+        }));
+
+        let saved = |windows: &[DeviceWindow]| {
+            let board = stopped_board(windows);
+            board.checkpoint(None).unwrap().export().unwrap()
+        };
+        let (new, old) = (saved(&with), saved(&without));
+        assert!(stopped_board(&with).import_keyframe(&new).is_ok());
+        assert!(stopped_board(&without).import_keyframe(&old).is_ok());
+        // A checkpoint from before the page exists is refused, not restored in part.
+        for (windows, other) in [(&with, &old), (&without, &new)] {
+            let refusal = stopped_board(windows).import_keyframe(other).err();
+            assert_eq!(
+                refusal.as_deref(),
+                Some("snapshot scheduler geometry or clock differs")
+            );
+        }
     }
 
     #[test]

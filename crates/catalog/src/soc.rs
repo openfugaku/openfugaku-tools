@@ -861,6 +861,11 @@ pub enum BlockDevice {
         /// Declared basis.
         basis: String,
     },
+    /// ProRes encoder page.
+    ProresEncoder {
+        /// Declared basis.
+        basis: String,
+    },
     /// Boot-source strap word and boot control words.
     BootControl {
         /// Strap value that selects the direct-flash boot.
@@ -1155,6 +1160,7 @@ impl BlockDevice {
                         | BlockDevice::ImagingRzl2 { .. }
                         | BlockDevice::ImagingResz { .. }
                         | BlockDevice::VideoCodec { .. }
+                        | BlockDevice::ProresEncoder { .. }
                         | BlockDevice::ImagingBuffer { .. }
                         | BlockDevice::ImagingDsp { .. }
                         | BlockDevice::Completion { .. }

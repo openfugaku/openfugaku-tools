@@ -1,0 +1,26 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "prores-encoder",
+  "base": 4291919872,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 211
+    }
+  ],
+  "device": {
+    "model": "prores_encoder",
+    "basis": "ProRes encoder page"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "gfx100rf-114"
+      ]
+    }
+  ]
+}

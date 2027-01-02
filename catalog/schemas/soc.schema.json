@@ -3052,6 +3052,25 @@
         },
         {
           "additionalProperties": false,
+          "description": "ProRes encoder page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "prores_encoder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Boot-source strap word and boot control words.",
           "properties": {
             "basis": {
