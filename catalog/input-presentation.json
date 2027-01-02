@@ -372,6 +372,14 @@
       "label": "Focus assist",
       "text": "FOCUS ASSIST"
     },
+    "metering_button": {
+      "label": "Metering",
+      "text": "Metering"
+    },
+    "bright_frame_simulation_button": {
+      "label": "Bright frame simulation",
+      "text": "Frame"
+    },
     "metering_dial": {
       "label": "Metering dial",
       "text": "Metering"
